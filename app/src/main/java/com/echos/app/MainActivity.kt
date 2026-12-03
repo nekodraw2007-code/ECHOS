@@ -103,6 +103,8 @@ class MainActivity : Activity(), SensorEventListener {
     private val activeCategories = mutableSetOf<String>()
     private val history = mutableListOf<String>()
     private val calibrationValues = mutableListOf<Float>()
+    private val magneticCalibrationSamples = mutableListOf<DoubleArray>()
+    private var calibratedMagneticNorth: DoubleArray? = null
 
     private var sensitivity = 0.5f
     private var sessionActive = false
@@ -196,6 +198,12 @@ class MainActivity : Activity(), SensorEventListener {
         baseline = p.getFloat("baseline", 0f)
         noiseFloor = p.getFloat("noise_floor", 0.08f)
         calibrated = p.getBoolean("calibrated", false)
+        val northX = p.getFloat("magnetic_north_x", Float.NaN).toDouble()
+        val northY = p.getFloat("magnetic_north_y", Float.NaN).toDouble()
+        val northZ = p.getFloat("magnetic_north_z", Float.NaN).toDouble()
+        calibratedMagneticNorth = if (calibrated && northX.isFinite() && northY.isFinite() && northZ.isFinite()) {
+            doubleArrayOf(northX, northY, northZ)
+        } else null
         dynamicVoicesEnabled = p.getBoolean("dynamic_voices_enabled", true)
         val cats = p.getString("active_categories", "")!!.split("\n").filter { it.isNotBlank() }
         val categoryAliases = mapOf("Personnes" to "Personnes et identité", "Sensations" to "Sensations et corps")
@@ -946,11 +954,16 @@ class MainActivity : Activity(), SensorEventListener {
         val v = event.values
         when (event.sensor.type) {
             Sensor.TYPE_MAGNETIC_FIELD, Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED -> {
-                val x = v[0]; val y = v[1]; val z = v[2]
+                // Le capteur non calibré expose le biais estimé dans les trois
+                // valeurs suivantes : on le retire pour obtenir un champ corrigé.
+                val uncalibrated = event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED && v.size >= 6
+                val x = if (uncalibrated) v[0] - v[3] else v[0]
+                val y = if (uncalibrated) v[1] - v[4] else v[1]
+                val z = if (uncalibrated) v[2] - v[5] else v[2]
                 val preciseMagnitude = sqrt(x.toDouble()*x + y.toDouble()*y + z.toDouble()*z)
                 magneticMagnitude = preciseMagnitude.toFloat()
                 magneticDelta = if (baseline > 0f) abs(preciseMagnitude - baseline.toDouble()).toFloat() else 0f
-                if (calibrating) collectCalibration(magneticMagnitude)
+                if (calibrating) collectCalibration(magneticMagnitude, doubleArrayOf(x.toDouble(), y.toDouble(), z.toDouble()))
                 else if (sessionActive) processMagneticSignature(x.toDouble(), y.toDouble(), z.toDouble(), preciseMagnitude)
                 // Les callbacks capteurs tournent sur des HandlerThreads :
                 // toute mise à jour des vues doit être exécutée sur le thread UI.
@@ -1012,6 +1025,8 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         calibrationValues.clear()
+        magneticCalibrationSamples.clear()
+        calibratedMagneticNorth = null
         calibrating = true
         calibrated = false
         sessionActive = false
@@ -1032,8 +1047,11 @@ class MainActivity : Activity(), SensorEventListener {
     // Les callbacks des capteurs peuvent arriver depuis plusieurs HandlerThreads.
     // L'accès à la liste est synchronisé et toute mise à jour UI passe par le thread principal.
     @Synchronized
-    private fun collectCalibration(value: Float) {
+    private fun collectCalibration(value: Float, magneticVector: DoubleArray? = null) {
         if (!calibrating || !value.isFinite()) return
+        if (magneticVector != null && magneticVector.size == 3 && magneticVector.all { it.isFinite() }) {
+            magneticCalibrationSamples.add(magneticVector.copyOf())
+        }
         calibrationValues.add(value)
         val count = calibrationValues.size
         if (count >= 150) {
@@ -1054,10 +1072,25 @@ class MainActivity : Activity(), SensorEventListener {
         baseline = sorted[sorted.size / 2]
         val deviations = sorted.map { abs(it - baseline) }.sorted()
         noiseFloor = (deviations[deviations.size / 2] * 1.4826f).coerceAtLeast(0.015f)
+        val vectorSamples = magneticCalibrationSamples
+        calibratedMagneticNorth = if (vectorSamples.size >= 150) {
+            DoubleArray(3) { axis ->
+                vectorSamples.map { it[axis] }.sorted()[vectorSamples.size / 2]
+            }
+        } else null
         calibrated = true
         stopGhostTubeSensorListeners()
-        getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
-            .putFloat("baseline", baseline).putFloat("noise_floor", noiseFloor).putBoolean("calibrated", true).apply()
+        val preferences = getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
+            .putFloat("baseline", baseline).putFloat("noise_floor", noiseFloor).putBoolean("calibrated", true)
+        val north = calibratedMagneticNorth
+        if (north != null) {
+            preferences.putFloat("magnetic_north_x", north[0].toFloat())
+                .putFloat("magnetic_north_y", north[1].toFloat())
+                .putFloat("magnetic_north_z", north[2].toFloat())
+        } else {
+            preferences.remove("magnetic_north_x").remove("magnetic_north_y").remove("magnetic_north_z")
+        }
+        preferences.apply()
         statusView.text = "CALIBRATION TERMINÉE · ${calibrationValues.size} MESURES"
         statusView.setTextColor(accent)
         addHistory("Calibration terminée · référence %.2f".format(Locale.FRANCE, baseline))
@@ -1087,8 +1120,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
         sessionActive = true
         nextWordAt = 0L
-        magneticReference = Double.NaN
-        magneticReferenceVector = null
+        val calibratedNorth = calibratedMagneticNorth
+        magneticReference = if (calibrated && calibratedNorth != null) baseline.toDouble() else Double.NaN
+        magneticReferenceVector = if (calibrated && calibratedNorth != null) calibratedNorth.copyOf() else null
         magneticCandidateSamples = 0
         magneticCandidateSince = 0L
         lastMagneticEventAt = 0L
