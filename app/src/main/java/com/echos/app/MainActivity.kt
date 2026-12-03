@@ -1153,12 +1153,13 @@ class MainActivity : Activity(), SensorEventListener {
         return number.mod(java.math.BigInteger.valueOf(1_000_000L)).toLong()
     }
 
-    private val wordSignatureCache = mutableMapOf<String, Long>()
+    private val wordSignatureCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private fun wordNumericSignature(entry: WordEntry): Long {
-        val normalized = entry.category.trim().lowercase(Locale.ROOT) + "|" +
-            entry.text.trim().lowercase(Locale.ROOT)
-        return wordSignatureCache.getOrPut(normalized) { stableNumericSignature(normalized) }
+        // La signature appartient au mot lui-même, pas à sa catégorie :
+        // déplacer un mot d'un thème à l'autre ne change donc pas son identité.
+        val normalized = entry.text.trim().lowercase(Locale.ROOT)
+        return wordSignatureCache.computeIfAbsent(normalized) { stableNumericSignature(it) }
     }
 
     // Le capteur et chaque entrée du dictionnaire occupent le même espace
