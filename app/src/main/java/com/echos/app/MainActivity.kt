@@ -1122,21 +1122,24 @@ class MainActivity : Activity(), SensorEventListener {
         return decimal.substringAfter(".", "")
     }
 
-    private fun repeatDigitsTo20(source: String, inclusive: Boolean): String {
-        if (source.isEmpty()) return ""
-        var digits = source
-        while (if (inclusive) digits.length <= 20 else digits.length < 20) digits += digits
-        return digits.take(20)
-    }
-
     private fun signatureDigits(vararg values: Double): String {
-        val raw = values.joinToString("") { value ->
-            if (!value.isFinite()) "" else {
-                val decimal = BigDecimal(abs(value)).stripTrailingZeros().toPlainString()
-                decimal.substringAfter(".", "").ifEmpty { "0" }
+        // Signature capteur déterministe, construite à partir des mesures
+        // quantifiées (centièmes d'unité). Contrairement à l'ancienne version,
+        // les valeurs entières et les signes ne sont pas perdus : on ne lit
+        // plus uniquement les décimales d'un nombre déjà arrondi en entier.
+        val signatureSpace = 1_000_000L
+        var signature = 0L
+        values.forEachIndexed { index, value ->
+            if (value.isFinite()) {
+                val quantized = BigDecimal.valueOf(value)
+                    .movePointRight(2)
+                    .setScale(0, java.math.RoundingMode.HALF_UP)
+                    .toLong()
+                val normalized = Math.floorMod(quantized, signatureSpace)
+                signature = (signature * 31L + normalized + (index + 1L) * 7_919L) % signatureSpace
             }
-        }.filter { it.isDigit() }
-        return repeatDigitsTo20(raw, inclusive = true)
+        }
+        return signature.toString().padStart(6, '0')
     }
 
     // Chaque mot reçoit une signature numérique stable calculée depuis son
@@ -1150,25 +1153,30 @@ class MainActivity : Activity(), SensorEventListener {
         return number.mod(java.math.BigInteger.valueOf(1_000_000L)).toLong()
     }
 
-    private fun wordNumericSignature(entry: WordEntry): Long =
-        stableNumericSignature(entry.category.trim().lowercase(Locale.ROOT) + "|" +
-            entry.text.trim().lowercase(Locale.ROOT))
+    private val wordSignatureCache = mutableMapOf<String, Long>()
 
-    // Le signal du capteur est converti dans le même espace numérique que les
-    // signatures individuelles des mots. On retient la signature de mot la plus
-    // proche sur un cercle [0, 1 000 000), au lieu de choisir un index modulo
-    // le nombre de catégories. Les poids restent pris en compte pour départager
-    // légèrement les mots de proximité comparable.
+    private fun wordNumericSignature(entry: WordEntry): Long {
+        val normalized = entry.category.trim().lowercase(Locale.ROOT) + "|" +
+            entry.text.trim().lowercase(Locale.ROOT)
+        return wordSignatureCache.getOrPut(normalized) { stableNumericSignature(normalized) }
+    }
+
+    // Le capteur et chaque entrée du dictionnaire occupent le même espace
+    // numérique [0, 1 000 000). La correspondance est faite par distance
+    // circulaire. Les poids ne servent qu'à départager les distances égales :
+    // ils ne déplacent pas artificiellement un mot loin de sa signature.
     private fun selectSignatureEntry(pool: List<WordEntry>, signature: String): WordEntry? {
         if (pool.isEmpty() || signature.isBlank()) return null
-        val sensorValue = stableNumericSignature(signature)
         val signatureSpace = 1_000_000L
-        return pool.minByOrNull { entry ->
-            val wordValue = wordNumericSignature(entry)
-            val directDistance = abs(sensorValue - wordValue)
-            val circularDistance = minOf(directDistance, signatureSpace - directDistance)
-            circularDistance.toDouble() / kotlin.math.sqrt(entry.weight.coerceAtLeast(1).toDouble())
-        }
+        val sensorValue = signature.toLongOrNull()?.let { Math.floorMod(it, signatureSpace) }
+            ?: stableNumericSignature(signature)
+        return pool.minWithOrNull(
+            compareBy<WordEntry> { entry ->
+                val wordValue = wordNumericSignature(entry)
+                val directDistance = abs(sensorValue - wordValue)
+                minOf(directDistance, signatureSpace - directDistance)
+            }.thenByDescending { it.weight }
+        )
     }
 
     private fun cooldownForSignature(signature: String): Long {
