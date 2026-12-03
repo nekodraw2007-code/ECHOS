@@ -1139,27 +1139,36 @@ class MainActivity : Activity(), SensorEventListener {
         return repeatDigitsTo20(raw, inclusive = true)
     }
 
-    // Sélection équilibrée en deux étapes : d'abord une catégorie, puis une entrée
-    // de cette catégorie. Le nombre d'entrées d'une catégorie ne lui donne donc
-    // aucun avantage : 465 prénoms ne doivent pas écraser les autres thèmes.
-    // La signature issue du capteur reste la seule source de sélection.
+    // Chaque mot reçoit une signature numérique stable calculée depuis son
+    // identifiant textuel. Le même mot conserve donc la même signature entre
+    // les sessions, les mises à jour et les appareils, sans table aléatoire.
+    // GhostTube décrit publiquement ce principe de correspondance mot/signature,
+    // mais ne publie ni ses valeurs ni son algorithme propriétaire.
+    private fun stableNumericSignature(value: String): Long {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        val number = java.math.BigInteger(1, digest.copyOfRange(0, 8))
+        return number.mod(java.math.BigInteger.valueOf(1_000_000L)).toLong()
+    }
+
+    private fun wordNumericSignature(entry: WordEntry): Long =
+        stableNumericSignature(entry.category.trim().lowercase(Locale.ROOT) + "|" +
+            entry.text.trim().lowercase(Locale.ROOT))
+
+    // Le signal du capteur est converti dans le même espace numérique que les
+    // signatures individuelles des mots. On retient la signature de mot la plus
+    // proche sur un cercle [0, 1 000 000), au lieu de choisir un index modulo
+    // le nombre de catégories. Les poids restent pris en compte pour départager
+    // légèrement les mots de proximité comparable.
     private fun selectSignatureEntry(pool: List<WordEntry>, signature: String): WordEntry? {
-        if (pool.isEmpty() || signature.isEmpty()) return null
-        val groups = pool.groupBy { it.category }.toSortedMap()
-        if (groups.isEmpty()) return null
-        val numeric = runCatching { java.math.BigInteger(signature) }.getOrDefault(java.math.BigInteger.ZERO)
-        val categoryIndex = numeric.mod(java.math.BigInteger.valueOf(groups.size.toLong())).toInt()
-        val selected = groups.values.elementAtOrNull(categoryIndex) ?: return null
-        if (selected.isEmpty()) return null
-        val entrySeed = runCatching { java.math.BigInteger(signature.reversed()) }
-            .getOrDefault(numeric)
-        val totalWeight = selected.sumOf { it.weight.coerceAtLeast(1) }
-        var target = entrySeed.mod(java.math.BigInteger.valueOf(totalWeight.toLong())).toInt()
-        for (entry in selected) {
-            target -= entry.weight.coerceAtLeast(1)
-            if (target < 0) return entry
+        if (pool.isEmpty() || signature.isBlank()) return null
+        val sensorValue = stableNumericSignature(signature)
+        val signatureSpace = 1_000_000L
+        return pool.minByOrNull { entry ->
+            val wordValue = wordNumericSignature(entry)
+            val directDistance = abs(sensorValue - wordValue)
+            val circularDistance = minOf(directDistance, signatureSpace - directDistance)
+            circularDistance.toDouble() / kotlin.math.sqrt(entry.weight.coerceAtLeast(1).toDouble())
         }
-        return selected.lastOrNull()
     }
 
     private fun cooldownForSignature(signature: String): Long {
