@@ -103,6 +103,8 @@ class MainActivity : Activity(), SensorEventListener {
     private val activeCategories = mutableSetOf<String>()
     private val history = mutableListOf<String>()
     private val calibrationValues = mutableListOf<Float>()
+    private val magneticCalibrationSamples = mutableListOf<DoubleArray>()
+    private var calibratedMagneticNorth: DoubleArray? = null
 
     private var sensitivity = 0.5f
     private var sessionActive = false
@@ -196,6 +198,12 @@ class MainActivity : Activity(), SensorEventListener {
         baseline = p.getFloat("baseline", 0f)
         noiseFloor = p.getFloat("noise_floor", 0.08f)
         calibrated = p.getBoolean("calibrated", false)
+        val northX = p.getFloat("magnetic_north_x", Float.NaN).toDouble()
+        val northY = p.getFloat("magnetic_north_y", Float.NaN).toDouble()
+        val northZ = p.getFloat("magnetic_north_z", Float.NaN).toDouble()
+        calibratedMagneticNorth = if (calibrated && northX.isFinite() && northY.isFinite() && northZ.isFinite()) {
+            doubleArrayOf(northX, northY, northZ)
+        } else null
         dynamicVoicesEnabled = p.getBoolean("dynamic_voices_enabled", true)
         val cats = p.getString("active_categories", "")!!.split("\n").filter { it.isNotBlank() }
         val categoryAliases = mapOf("Personnes" to "Personnes et identité", "Sensations" to "Sensations et corps")
@@ -946,11 +954,16 @@ class MainActivity : Activity(), SensorEventListener {
         val v = event.values
         when (event.sensor.type) {
             Sensor.TYPE_MAGNETIC_FIELD, Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED -> {
-                val x = v[0]; val y = v[1]; val z = v[2]
+                // Le capteur non calibré expose le biais estimé dans les trois
+                // valeurs suivantes : on le retire pour obtenir un champ corrigé.
+                val uncalibrated = event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED && v.size >= 6
+                val x = if (uncalibrated) v[0] - v[3] else v[0]
+                val y = if (uncalibrated) v[1] - v[4] else v[1]
+                val z = if (uncalibrated) v[2] - v[5] else v[2]
                 val preciseMagnitude = sqrt(x.toDouble()*x + y.toDouble()*y + z.toDouble()*z)
                 magneticMagnitude = preciseMagnitude.toFloat()
                 magneticDelta = if (baseline > 0f) abs(preciseMagnitude - baseline.toDouble()).toFloat() else 0f
-                if (calibrating) collectCalibration(magneticMagnitude)
+                if (calibrating) collectCalibration(magneticMagnitude, doubleArrayOf(x.toDouble(), y.toDouble(), z.toDouble()))
                 else if (sessionActive) processMagneticSignature(x.toDouble(), y.toDouble(), z.toDouble(), preciseMagnitude)
                 // Les callbacks capteurs tournent sur des HandlerThreads :
                 // toute mise à jour des vues doit être exécutée sur le thread UI.
@@ -1012,6 +1025,8 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         calibrationValues.clear()
+        magneticCalibrationSamples.clear()
+        calibratedMagneticNorth = null
         calibrating = true
         calibrated = false
         sessionActive = false
@@ -1032,8 +1047,11 @@ class MainActivity : Activity(), SensorEventListener {
     // Les callbacks des capteurs peuvent arriver depuis plusieurs HandlerThreads.
     // L'accès à la liste est synchronisé et toute mise à jour UI passe par le thread principal.
     @Synchronized
-    private fun collectCalibration(value: Float) {
+    private fun collectCalibration(value: Float, magneticVector: DoubleArray? = null) {
         if (!calibrating || !value.isFinite()) return
+        if (magneticVector != null && magneticVector.size == 3 && magneticVector.all { it.isFinite() }) {
+            magneticCalibrationSamples.add(magneticVector.copyOf())
+        }
         calibrationValues.add(value)
         val count = calibrationValues.size
         if (count >= 150) {
@@ -1054,10 +1072,25 @@ class MainActivity : Activity(), SensorEventListener {
         baseline = sorted[sorted.size / 2]
         val deviations = sorted.map { abs(it - baseline) }.sorted()
         noiseFloor = (deviations[deviations.size / 2] * 1.4826f).coerceAtLeast(0.015f)
+        val vectorSamples = magneticCalibrationSamples
+        calibratedMagneticNorth = if (vectorSamples.size >= 150) {
+            DoubleArray(3) { axis ->
+                vectorSamples.map { it[axis] }.sorted()[vectorSamples.size / 2]
+            }
+        } else null
         calibrated = true
         stopGhostTubeSensorListeners()
-        getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
-            .putFloat("baseline", baseline).putFloat("noise_floor", noiseFloor).putBoolean("calibrated", true).apply()
+        val preferences = getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
+            .putFloat("baseline", baseline).putFloat("noise_floor", noiseFloor).putBoolean("calibrated", true)
+        val north = calibratedMagneticNorth
+        if (north != null) {
+            preferences.putFloat("magnetic_north_x", north[0].toFloat())
+                .putFloat("magnetic_north_y", north[1].toFloat())
+                .putFloat("magnetic_north_z", north[2].toFloat())
+        } else {
+            preferences.remove("magnetic_north_x").remove("magnetic_north_y").remove("magnetic_north_z")
+        }
+        preferences.apply()
         statusView.text = "CALIBRATION TERMINÉE · ${calibrationValues.size} MESURES"
         statusView.setTextColor(accent)
         addHistory("Calibration terminée · référence %.2f".format(Locale.FRANCE, baseline))
@@ -1087,8 +1120,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
         sessionActive = true
         nextWordAt = 0L
-        magneticReference = Double.NaN
-        magneticReferenceVector = null
+        val calibratedNorth = calibratedMagneticNorth
+        magneticReference = if (calibrated && calibratedNorth != null) baseline.toDouble() else Double.NaN
+        magneticReferenceVector = if (calibrated && calibratedNorth != null) calibratedNorth.copyOf() else null
         magneticCandidateSamples = 0
         magneticCandidateSince = 0L
         lastMagneticEventAt = 0L
@@ -1122,44 +1156,62 @@ class MainActivity : Activity(), SensorEventListener {
         return decimal.substringAfter(".", "")
     }
 
-    private fun repeatDigitsTo20(source: String, inclusive: Boolean): String {
-        if (source.isEmpty()) return ""
-        var digits = source
-        while (if (inclusive) digits.length <= 20 else digits.length < 20) digits += digits
-        return digits.take(20)
-    }
-
     private fun signatureDigits(vararg values: Double): String {
-        val raw = values.joinToString("") { value ->
-            if (!value.isFinite()) "" else {
-                val decimal = BigDecimal(abs(value)).stripTrailingZeros().toPlainString()
-                decimal.substringAfter(".", "").ifEmpty { "0" }
+        // Signature capteur déterministe, construite à partir des mesures
+        // quantifiées (centièmes d'unité). Contrairement à l'ancienne version,
+        // les valeurs entières et les signes ne sont pas perdus : on ne lit
+        // plus uniquement les décimales d'un nombre déjà arrondi en entier.
+        val signatureSpace = 1_000_000L
+        var signature = 0L
+        values.forEachIndexed { index, value ->
+            if (value.isFinite()) {
+                val quantized = BigDecimal.valueOf(value)
+                    .movePointRight(2)
+                    .setScale(0, java.math.RoundingMode.HALF_UP)
+                    .toLong()
+                val normalized = Math.floorMod(quantized, signatureSpace)
+                signature = (signature * 31L + normalized + (index + 1L) * 7_919L) % signatureSpace
             }
-        }.filter { it.isDigit() }
-        return repeatDigitsTo20(raw, inclusive = true)
+        }
+        return signature.toString().padStart(6, '0')
     }
 
-    // Sélection équilibrée en deux étapes : d'abord une catégorie, puis une entrée
-    // de cette catégorie. Le nombre d'entrées d'une catégorie ne lui donne donc
-    // aucun avantage : 465 prénoms ne doivent pas écraser les autres thèmes.
-    // La signature issue du capteur reste la seule source de sélection.
+    // Chaque mot reçoit une signature numérique stable calculée depuis son
+    // identifiant textuel. Le même mot conserve donc la même signature entre
+    // les sessions, les mises à jour et les appareils, sans table aléatoire.
+    // GhostTube décrit publiquement ce principe de correspondance mot/signature,
+    // mais ne publie ni ses valeurs ni son algorithme propriétaire.
+    private fun stableNumericSignature(value: String): Long {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        val number = java.math.BigInteger(1, digest.copyOfRange(0, 8))
+        return number.mod(java.math.BigInteger.valueOf(1_000_000L)).toLong()
+    }
+
+    private val wordSignatureCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun wordNumericSignature(entry: WordEntry): Long {
+        // La signature appartient au mot lui-même, pas à sa catégorie :
+        // déplacer un mot d'un thème à l'autre ne change donc pas son identité.
+        val normalized = entry.text.trim().lowercase(Locale.ROOT)
+        return wordSignatureCache.computeIfAbsent(normalized) { stableNumericSignature(it) }
+    }
+
+    // Le capteur et chaque entrée du dictionnaire occupent le même espace
+    // numérique [0, 1 000 000). La correspondance est faite par distance
+    // circulaire. Les poids ne servent qu'à départager les distances égales :
+    // ils ne déplacent pas artificiellement un mot loin de sa signature.
     private fun selectSignatureEntry(pool: List<WordEntry>, signature: String): WordEntry? {
-        if (pool.isEmpty() || signature.isEmpty()) return null
-        val groups = pool.groupBy { it.category }.toSortedMap()
-        if (groups.isEmpty()) return null
-        val numeric = runCatching { java.math.BigInteger(signature) }.getOrDefault(java.math.BigInteger.ZERO)
-        val categoryIndex = numeric.mod(java.math.BigInteger.valueOf(groups.size.toLong())).toInt()
-        val selected = groups.values.elementAtOrNull(categoryIndex) ?: return null
-        if (selected.isEmpty()) return null
-        val entrySeed = runCatching { java.math.BigInteger(signature.reversed()) }
-            .getOrDefault(numeric)
-        val totalWeight = selected.sumOf { it.weight.coerceAtLeast(1) }
-        var target = entrySeed.mod(java.math.BigInteger.valueOf(totalWeight.toLong())).toInt()
-        for (entry in selected) {
-            target -= entry.weight.coerceAtLeast(1)
-            if (target < 0) return entry
-        }
-        return selected.lastOrNull()
+        if (pool.isEmpty() || signature.isBlank()) return null
+        val signatureSpace = 1_000_000L
+        val sensorValue = signature.toLongOrNull()?.let { Math.floorMod(it, signatureSpace) }
+            ?: stableNumericSignature(signature)
+        return pool.minWithOrNull(
+            compareBy<WordEntry> { entry ->
+                val wordValue = wordNumericSignature(entry)
+                val directDistance = abs(sensorValue - wordValue)
+                minOf(directDistance, signatureSpace - directDistance)
+            }.thenByDescending { it.weight }
+        )
     }
 
     private fun cooldownForSignature(signature: String): Long {
