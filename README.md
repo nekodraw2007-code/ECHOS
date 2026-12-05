@@ -49,3 +49,10 @@ Les capteurs mesurent des phénomènes physiques ordinaires. Les mots sont chois
 Version 1.4.0 : détection des variations des capteurs inertiels avec référence adaptative, y compris sans magnétomètre.
 
 Version 1.5.0 : diction de synthèse vocale française normalisée, découverte des voix françaises installées (locales et réseau), test individuel des voix et sélection dynamique pilotée par la signature des capteurs. Le mode dynamique désactivé conserve une lecture française standard.
+
+
+### 1.9.1 — sensibilité inertielle réactive
+- Le seuil accéléromètre/gyroscope varie réellement avec le curseur de sensibilité.
+- L'accéléromètre utilise la composante linéaire après retrait de la gravité.
+- Suppression du rejet quasi systématique par une fenêtre de correspondance trop étroite ; chaque variation retenue sélectionne la signature de mot la plus proche.
+- Délai adaptatif réduit à environ 4–7 s à sensibilité maximale et 18–24 s à sensibilité minimale.
