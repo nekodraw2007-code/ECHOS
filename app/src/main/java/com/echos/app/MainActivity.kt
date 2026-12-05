@@ -1339,7 +1339,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun decimalSignatureDigits(value: Double): String? {
         if (!value.isFinite()) return null
-        val decimal = BigDecimal(abs(value)).toPlainString().substringAfter(".", "")
+        val decimal = BigDecimal.valueOf(abs(value)).toPlainString().substringAfter(".", "")
         return decimal.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
     }
 
