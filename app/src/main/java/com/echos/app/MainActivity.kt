@@ -926,7 +926,7 @@ class MainActivity : Activity(), SensorEventListener {
         sensorLabel.append("\nHumidité : " + if (humiditySensor != null) "disponible" else "absent")
         sensorLabel.append("\nTempérature ambiante : " + if (ambientTemperatureSensor != null) "disponible" else "absent")
         sensorLabel.append("\nAccéléromètre : " + if (accelerometer != null || accelerometerUncalibrated != null) "disponible (signature numérique)" else "absent")
-        sensorLabel.append("\nGyroscope : " + if (gyroscope != null || gyroscopeUncalibrated != null) "disponible (non utilisé pour déclencher)" else "absent")
+        sensorLabel.append("\nGyroscope : " + if (gyroscope != null || gyroscopeUncalibrated != null) "disponible (signature numérique)" else "absent")
         currentMode = when {
             hasMag -> "MAGNÉTIQUE"
             hasFallback -> "SIGNATURE INERTIELLE SANS MAGNÉTOMÈTRE"
@@ -1358,35 +1358,49 @@ class MainActivity : Activity(), SensorEventListener {
         val previous = lastMotionMagnitudes.put(sensorType, magnitude)
         if (previous == null) return
 
-        // Filtre les micro-variations : un léger déplacement ou une prise en main
-        // ne suffit pas. On ne traite qu'un changement net de magnitude.
+        val sensitivityValue = sensitivity.coerceIn(0f, 1f)
         val delta = abs(magnitude - previous)
-        if (delta < threshold) return
+
+        // La sensibilité agit réellement sur le seuil des capteurs.
+        // À 100 %, une variation mesurable mais modérée peut être retenue ;
+        // à faible sensibilité, seules les variations plus franches passent.
+        val adaptiveThreshold = when (sensorType) {
+            Sensor.TYPE_ACCELEROMETER, 35 -> 0.18 + (1.0 - sensitivityValue) * 0.90
+            Sensor.TYPE_GYROSCOPE, 15, 16 -> 0.06 + (1.0 - sensitivityValue) * 0.34
+            else -> threshold * (1.0 - sensitivityValue * 0.78)
+        }
+        if (delta < adaptiveThreshold) return
+
         val now = System.currentTimeMillis()
-        if (now < nextWordAt || now - lastMotionSignatureAt < 1_500L) return
+        if (now < nextWordAt || now - lastMotionSignatureAt < 1_200L) return
 
         val pool = activeWordPool()
         if (pool.isEmpty()) return
-        val code = signatureDigits(sensorType.toDouble(), magnitude, delta)
+
+        // La signature complète du capteur sélectionne l'entrée la plus proche
+        // dans le même espace numérique que les signatures stables des mots.
+        // On ne rejette plus presque toutes les mesures avec une fenêtre de
+        // quelques centaines d'unités sur un million.
+        val code = signatureDigits(sensorType.toDouble(), magnitude, delta, sensitivityValue.toDouble())
         val sensorValue = code.toLongOrNull() ?: return
-        val closest = pool.minByOrNull { entry -> numericSignatureDistance(sensorValue, wordNumericSignature(entry)) }
-            ?: return
+        val closest = pool.minByOrNull { entry ->
+            numericSignatureDistance(sensorValue, wordNumericSignature(entry))
+        } ?: return
         val distance = numericSignatureDistance(sensorValue, wordNumericSignature(closest))
-        val sensitivityValue = sensitivity.coerceIn(0f, 1f)
-        // Fenêtre étroite de correspondance : un mouvement ne donne pas automatiquement un mot.
-        val acceptanceRadius = (70L + sensitivityValue * 150f).toLong()
-        if (distance > acceptanceRadius) return
 
         lastMotionSignatureAt = now
-        val maxCooldownSeconds = (45f + (1f - sensitivityValue) * 75f).toLong()
-        nextWordAt = now + Random.nextLong(14L, maxCooldownSeconds.coerceAtLeast(15L)) * 1_000L
+        // À sensibilité maximale : environ 4 à 7 s entre deux réponses.
+        // À sensibilité minimale : environ 18 à 24 s.
+        val minimumCooldown = 4L + ((1f - sensitivityValue) * 14f).toLong()
+        val maximumCooldown = minimumCooldown + 3L
+        nextWordAt = now + Random.nextLong(minimumCooldown, maximumCooldown + 1L) * 1_000L
+
         emitWord(
             closest,
-            "signature inertielle · capteur $sensorType · code capteur $code · code du mot %06d · écart $distance".format(Locale.FRANCE, wordNumericSignature(closest)),
+            "signature inertielle · capteur $sensorType · code capteur $code · code du mot %06d · écart $distance · sensibilité ${(sensitivityValue * 100).toInt()} %".format(Locale.FRANCE, wordNumericSignature(closest)),
             code
         )
     }
-
     @Synchronized
     private fun processProximitySignature(distance: Double, maxRange: Double, isNear: Boolean) {
         val now = System.currentTimeMillis()
