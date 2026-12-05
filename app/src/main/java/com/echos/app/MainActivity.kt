@@ -1477,12 +1477,13 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun activeWordPool(): List<WordEntry> {
-        // Une préférence de catégorie devenue obsolète ne doit jamais vider le dictionnaire.
-        val base = baseEntries.filter { it.category in activeCategories && it.text.isNotBlank() }
-        val custom = customEntries.filter { it.category in activeCategories && it.text.isNotBlank() }
-        val selected = base + custom
-        return if (selected.isNotEmpty()) selected
-        else (baseEntries + customEntries).filter { it.text.isNotBlank() }
+        // Dictionnaire moteur fixe : la correspondance signature -> index ne doit
+        // jamais dépendre des catégories visibles ni des mots personnalisés.
+        // GhostTube conserve son propre tableau de mots et son ordre de sélection ;
+        // les filtres d'interface ne reconstruisent pas ce tableau à chaque session.
+        // Les entrées personnalisées restent disponibles dans leur écran dédié,
+        // mais ne décalent jamais les index des signatures des capteurs.
+        return baseEntries.filter { it.text.isNotBlank() }
     }
 
     private fun emitWord(entry: WordEntry, reason: String, fingerprint: String) {
