@@ -925,8 +925,8 @@ class MainActivity : Activity(), SensorEventListener {
         sensorLabel.append("\nPression : " + if (pressureSensor != null) "disponible" else "absent")
         sensorLabel.append("\nHumidité : " + if (humiditySensor != null) "disponible" else "absent")
         sensorLabel.append("\nTempérature ambiante : " + if (ambientTemperatureSensor != null) "disponible" else "absent")
-        sensorLabel.append("\nAccéléromètre : " + if (accelerometer != null || accelerometerUncalibrated != null) "disponible (diagnostic uniquement)" else "absent")
-        sensorLabel.append("\nGyroscope : " + if (gyroscope != null || gyroscopeUncalibrated != null) "disponible (diagnostic uniquement)" else "absent")
+        sensorLabel.append("\nAccéléromètre : " + if (accelerometer != null || accelerometerUncalibrated != null) "disponible (signature numérique)" else "absent")
+        sensorLabel.append("\nGyroscope : " + if (gyroscope != null || gyroscopeUncalibrated != null) "disponible (non utilisé pour déclencher)" else "absent")
         currentMode = when {
             hasMag -> "MAGNÉTIQUE"
             hasFallback -> "SIGNATURE INERTIELLE SANS MAGNÉTOMÈTRE"
@@ -1341,7 +1341,7 @@ class MainActivity : Activity(), SensorEventListener {
         nextWordAt = now + Random.nextLong(12L, maxCooldownSeconds.coerceAtLeast(13L)) * 1_000L
         emitWord(
             closest,
-            "signature magnétique · %.2f µT · code %06d · écart %d".format(Locale.FRANCE, magnitude, sensorValue, distance),
+            "signature magnétique · %.2f µT · code capteur %06d · code du mot %06d · écart %d".format(Locale.FRANCE, magnitude, sensorValue, wordNumericSignature(closest), distance),
             signature
         )
     }
@@ -1382,7 +1382,7 @@ class MainActivity : Activity(), SensorEventListener {
         nextWordAt = now + Random.nextLong(14L, maxCooldownSeconds.coerceAtLeast(15L)) * 1_000L
         emitWord(
             closest,
-            "signature inertielle · capteur $sensorType · code $code · écart $distance",
+            "signature inertielle · capteur $sensorType · code capteur $code · code du mot %06d · écart $distance".format(Locale.FRANCE, wordNumericSignature(closest)),
             code
         )
     }
