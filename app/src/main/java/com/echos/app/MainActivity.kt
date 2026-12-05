@@ -1039,11 +1039,8 @@ class MainActivity : Activity(), SensorEventListener {
             Sensor.TYPE_ACCELEROMETER, 35 -> {
                 val preciseAcceleration = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 accelerationMagnitude = preciseAcceleration.toFloat()
-                if (sessionActive && magnetic == null && magneticUncalibrated == null) {
-                    processInertialSignature(event.sensor.type, preciseAcceleration, 1.6)
-                }
-                // À défaut de capteur linéaire, on retire la gravité par filtre passe-haut.
-                // Cela évite qu'un téléphone simplement posé déclenche un mot à partir des 9,8 m/s².
+                // Retire la gravité avant le déclenchement : on mesure le mouvement
+                // réel plutôt que la valeur constante d'environ 9,8 m/s².
                 val alpha = 0.88f
                 if (!gravityInitialized) {
                     for (i in 0..2) gravityVector[i] = v[i]
@@ -1054,6 +1051,9 @@ class MainActivity : Activity(), SensorEventListener {
                     (v[i] - gravityVector[i]).toDouble()
                 }
                 val linearNorm = sqrt(linear[0]*linear[0] + linear[1]*linear[1] + linear[2]*linear[2])
+                if (sessionActive && magnetic == null && magneticUncalibrated == null) {
+                    processInertialSignature(event.sensor.type, linearNorm, 1.6)
+                }
                 if (calibrating && magnetic == null && magneticUncalibrated == null) collectCalibration(linearNorm.toFloat())
 
             }
