@@ -3,7 +3,7 @@ name: Build ECHOS APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/neural-tts-integration, feature/ghosttube-style-signature-engine, feature/ghosttube-style-sensor-engine, fix/magnetic-trigger-stability, fix/sensor-trigger-strictness, fix/magnetic-only-ghosttube-v1.8.8, fix/nonmag-environmental-fallback-v1.8.9]
+    branches: [main, feature/neural-tts-integration, feature/ghosttube-style-signature-engine, feature/ghosttube-style-sensor-engine, fix/magnetic-trigger-stability, fix/sensor-trigger-strictness, fix/magnetic-only-ghosttube-v1.8.8, fix/nonmag-environmental-fallback-v1.8.9, fix/ghosttube-nonmag-signature-v1.9.0]
 
 permissions:
   contents: read
