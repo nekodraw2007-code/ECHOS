@@ -96,7 +96,6 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var voiceInfoView: TextView
     private val motionSamples = mutableMapOf<String, MutableList<Double>>()
     private val motionStableSince = mutableMapOf<String, Long>()
-    private val motionLastMagnitude = mutableMapOf<String, Double>()
 
     private val baseEntries = mutableListOf<WordEntry>()
     private val customEntries = mutableListOf<WordEntry>()
@@ -1035,7 +1034,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val norm = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 accelerationMagnitude = norm.toFloat()
                 if (calibrating && magnetic == null && magneticUncalibrated == null) collectCalibration(accelerationMagnitude)
-                else if (sessionActive) processGhostTubeMotionSignature(v[0].toDouble(), v[1].toDouble(), v[2].toDouble(), "accéléromètre linéaire")
+
             }
             Sensor.TYPE_ACCELEROMETER, 35 -> {
                 val preciseAcceleration = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
@@ -1053,13 +1052,13 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 val linearNorm = sqrt(linear[0]*linear[0] + linear[1]*linear[1] + linear[2]*linear[2])
                 if (calibrating && magnetic == null && magneticUncalibrated == null) collectCalibration(linearNorm.toFloat())
-                else if (sessionActive) processGhostTubeMotionSignature(linear[0], linear[1], linear[2], "accéléromètre")
+
             }
             Sensor.TYPE_GYROSCOPE, 15, 16 -> {
                 val preciseRotation = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 rotationMagnitude = preciseRotation.toFloat()
                 if (calibrating && magnetic == null && magneticUncalibrated == null) collectCalibration(rotationMagnitude)
-                else if (sessionActive) processGhostTubeMotionSignature(v[0].toDouble(), v[1].toDouble(), v[2].toDouble(), "gyroscope")
+
             }
             Sensor.TYPE_PROXIMITY -> {
                 if (!sessionActive || v.isEmpty()) return
@@ -1277,93 +1276,57 @@ class MainActivity : Activity(), SensorEventListener {
 
     @Synchronized
     private fun processMagneticSignature(x: Double, y: Double, z: Double, magnitude: Double) {
-        if (!magnitude.isFinite() || magnitude <= 0.0) return
+        if (!magnitude.isFinite() || magnitude <= 0.0 ||
+            !x.isFinite() || !y.isFinite() || !z.isFinite()) return
+
         val now = System.currentTimeMillis()
         if (now < nextWordAt || now - lastMagneticEventAt < 1_000L) return
         val pool = activeWordPool()
         if (pool.isEmpty()) return
 
-        // GhostTube 6.2.5 travaille sur la magnitude du capteur et sa partie décimale.
-        // Il construit une séquence de chiffres, puis la met à l'échelle par le nombre
-        // d'entrées du dictionnaire. On reproduit ce principe sans copier son code propriétaire.
+        // Reproduction indépendante du principe observé dans GhostTube 6.2.5 :
+        // magnitude magnétique -> décimales répétées -> index du dictionnaire + résidu.
+        // Aucun accéléromètre, gyroscope ou capteur de proximité n'intervient ici.
         val decimal = BigDecimal.valueOf(abs(magnitude)).toPlainString().substringAfter(".", "")
         if (decimal.isEmpty()) return
         val digits = buildString {
             append(decimal)
             while (length < 20) append(decimal)
         }.take(20)
+
         val fraction = java.math.BigInteger(digits)
         val scale = java.math.BigInteger.TEN.pow(20)
-        val scaled = fraction.multiply(java.math.BigInteger.valueOf(pool.size.toLong() * 10_000L)).divide(scale)
+        val scaled = fraction
+            .multiply(java.math.BigInteger.valueOf(pool.size.toLong() * 10_000L))
+            .divide(scale)
         val index = scaled.divide(java.math.BigInteger.valueOf(10_000L)).toInt()
         val residue = scaled.mod(java.math.BigInteger.valueOf(10_000L)).toInt()
-        val acceptanceWindow = 10 + (sensitivity.coerceIn(0f, 1f) * 90f).toInt()
+
+        // Fenêtre d'acceptation progressive : 0,1 % au minimum, environ 5 % à 100 %.
+        // L'ancienne fenêtre (10..100) rendait les réponses trop rares même au maximum.
+        val sensitivityValue = sensitivity.coerceIn(0f, 1f)
+        val acceptanceWindow = 10 + (sensitivityValue * 490f).toInt()
         if (residue != 0 && residue > acceptanceWindow) return
         if (index !in 0 until pool.size) return
 
-        val signature = digits + ":" + index + ":" + residue
+        val signature = "$digits:$index:$residue"
         val entry = pool[index]
+
         lastMagneticEventAt = now
         lastMagneticSignature = signature
         magneticReference = magnitude
         magneticReferenceVector = doubleArrayOf(x, y, z)
         magneticDelta = if (baseline > 0f) abs(magnitude - baseline.toDouble()).toFloat() else 0f
-        val cooldownSeconds = Random.nextLong(5L, (71L + (1f - sensitivity) * 120f).toLong().coerceAtLeast(6L))
+
+        // Plus la sensibilité est élevée, plus l'intervalle entre deux mots est court.
+        // À 100 % : 5 à 29 s ; à 0 % : 5 à 149 s.
+        val maxCooldownSeconds = (30f + (1f - sensitivityValue) * 120f).toLong().coerceAtLeast(6L)
+        val cooldownSeconds = Random.nextLong(5L, maxCooldownSeconds)
         nextWordAt = now + cooldownSeconds * 1_000L
-        emitWord(entry, "signature magnétique · magnitude %.2f µT · code %04d".format(Locale.FRANCE, residue), signature)
-    }
 
-    @Synchronized
-    private fun processGhostTubeMotionSignature(x: Double, y: Double, z: Double, source: String) {
-        if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return
-        val now = System.currentTimeMillis()
-        if (now < nextWordAt) return
-        val pool = activeWordPool()
-        if (pool.isEmpty()) return
-
-        // La version décompilée utilise la norme X/Y/Z, extrait ses décimales,
-        // les répète jusqu'à 20 chiffres puis fait pivoter les trois premiers chiffres.
-        val magnitude = sqrt(x * x + y * y + z * z)
-        if (!magnitude.isFinite() || magnitude <= 0.0) return
-
-        // Ne pas laisser la gravité ou le bruit de repos déclencher des mots.
-        // On attend une variation mesurable par rapport au dernier niveau de référence.
-        val movementThreshold = if (source == "gyroscope") 0.035 else 0.22
-        val previousMagnitude = motionLastMagnitude[source]
-        if (previousMagnitude == null) {
-            motionLastMagnitude[source] = magnitude
-            return
-        }
-        if (abs(magnitude - previousMagnitude) < movementThreshold) return
-        motionLastMagnitude[source] = magnitude
-
-        val decimal = BigDecimal.valueOf(abs(magnitude)).toPlainString().substringAfter(".", "")
-        if (decimal.isEmpty()) return
-        val repeated = buildString {
-            append(decimal)
-            while (length < 20) append(decimal)
-        }.take(20)
-        val signatureDigits = repeated.substring(3) + repeated.substring(0, 3)
-
-        // La sensibilité GhostTube 0,5 correspond à une fenêtre d'environ 16/10000.
-        val gate = signatureDigits.substring(0, 4).toIntOrNull() ?: return
-        val gateLimit = (sensitivity.coerceIn(0f, 1f) * 30f).toInt() + 1
-        if (gate > gateLimit && gate < 10_000 - gateLimit) return
-
-        val digitsForIndex = (kotlin.math.floor(kotlin.math.log10(pool.size.toDouble())).toInt() + 5)
-            .coerceAtMost(15)
-        val end = (5 + digitsForIndex).coerceAtMost(signatureDigits.length)
-        val rawIndex = signatureDigits.substring(5, end).toLongOrNull() ?: return
-        val index = Math.floorMod(rawIndex, pool.size.toLong()).toInt()
-        val entry = pool[index]
-        val signature = "$source:$signatureDigits:$index"
-        // GhostTube garde un délai nettement plus long que l'ancien ECHOS :
-        // 10–20 s à sensibilité maximale, jusqu'à environ 44 s à sensibilité minimale.
-        val cooldownMax = (21L + ((1f - sensitivity.coerceIn(0f, 1f)) * 24f).toLong()).coerceAtLeast(11L)
-        nextWordAt = now + Random.nextLong(10L, cooldownMax) * 1_000L
         emitWord(
             entry,
-            "signature de mouvement · $source · magnitude %.3f".format(Locale.FRANCE, magnitude),
+            "signature magnétique · magnitude %.2f µT · code %04d".format(Locale.FRANCE, residue),
             signature
         )
     }
