@@ -185,6 +185,57 @@ class MainActivity : Activity(), SensorEventListener {
         }
     }
 
+        // Dictionnaire thématique : mythologie grecque (ajouté sans remplacer les mots existants).
+        baseEntries.addAll(greekMythologyEntries())
+
+    private fun greekMythologyEntries(): List<WordEntry> {
+        val category = "Mythologie grecque"
+        val names = listOf(
+            "ZEUS", "HÉRA", "POSÉIDON", "HADÈS", "DÉMÉTER", "HESTIA", "ATHÉNA",
+            "APOLLON", "ARTÉMIS", "ARÈS", "APHRODITE", "HÉPHAÏSTOS", "HERMÈS",
+            "DIONYSOS", "PERSÉPHONE", "ÉROS", "HÉCATE", "HÉLIOS", "SÉLÉNÉ",
+            "ÉOS", "NIKÉ", "IRIS", "THANATOS", "HYPNOS", "MORPHÉE", "NÉMÉSIS",
+            "GAÏA", "OURANOS", "CRONOS", "RHÉA", "PROMÉTHÉE", "ATLAS",
+            "ACHILLE", "ULYSSE", "PERSÉE", "HÉRACLÈS", "THÉSÉE", "ORPHÉE",
+            "MÉDUSE", "MINOTAURE", "PÉGASE", "CERBÈRE", "CHIRON", "CASSANDRE"
+        )
+        val places = listOf(
+            "OLYMPE", "DELPHES", "ATHÈNES", "SPARTE", "CORINTHE", "THÈBES",
+            "TROIE", "MYCÈNES", "ARGOS", "ÉLEUSIS", "DODONE", "DÉLOS",
+            "CRÈTE", "KNOSSOS", "ITHAQUE", "LACÉDÉMONE", "MONT PARNASSE",
+            "MONT OLYMPE", "STYX", "ACHÉRON", "CHAMPS ÉLYSÉES", "TARTARE",
+            "LABYRINTHE DE CRÈTE", "TEMPLE D'APOLLON", "PARTHÉNON",
+            "SANCTUAIRE DE DELPHES", "TEMPLE D'ATHÉNA", "TEMPLE DE ZEUS"
+        )
+        val concepts = listOf(
+            "ORACLE", "PROPHÉTIE", "DESTIN", "FATALITÉ", "PANthÉON".uppercase(),
+            "MYTHOLOGIE", "DIVINITÉ", "IMMORTEL", "HÉROS", "HÉROÏNE",
+            "TITAN", "TITANIDE", "MUSE", "NYMPHE", "SATYRE", "CENTAURE",
+            "SIRÈNE", "CYCLOPE", "GORGONE", "HYDRE", "HARPIE", "FURIE",
+            "ÉNIGME DU SPHINX", "FIL D'ARIANE", "POMME DE DISCORDE",
+            "BOÎTE DE PANDORE", "TALON D'ACHILLE", "CHEVAL DE TROIE",
+            "TOISON D'OR", "CADUCÉE", "TRIDENT", "ÉGIDE", "FOUDRE DE ZEUS",
+            "ARC D'ARTÉMIS", "LYRE D'APOLLON", "CASQUE D'HADÈS",
+            "LAUR IER".replace(" ", ""), "OLIVIER SACRÉ", "FEU SACRÉ",
+            "AMBROISIE", "NECTAR", "LAUR IER".replace(" ", "")
+        )
+        val phrases = listOf(
+            "QUI ES-TU, ZEUS ?", "ZEUS T'ENTEND", "PARLE, ORACLE",
+            "LE DESTIN EST ÉCRIT", "RIEN N'EST ÉCRIT", "JE CONNAIS TON DESTIN",
+            "UNE PROPHÉTIE", "L'ORACLE A PARLÉ", "VA À DELPHES",
+            "REGARDE VERS L'OLYMPE", "SOUS LA PROTECTION D'ATHÉNA",
+            "POSEIDON EST EN COLÈRE", "HADÈS T'ATTEND", "LE STYX",
+            "TRAVERSE LE STYX", "SOUVIENS-TOI DE TROIE", "JE VIENS DE L'OLYMPE",
+            "UN DIEU EST PARMI NOUS", "LES DIEUX OBSERVENT",
+            "LES MUSES M'INSPIRENT", "LE TEMPS DES HÉROS",
+            "LE MONDE DES MORTS", "LE ROYAUME D'HADÈS",
+            "LA COLÈRE DES DIEUX", "LE SILENCE DE L'ORACLE",
+            "UNE OFFRANDE", "UN SACRIFICE", "UN SERMENT", "UNE MALÉDICTION",
+            "UNE BÉNÉDICTION", "L'ÂGE DES TITANS", "LE RETOUR D'ULYSSE"
+        )
+        return (names + places + concepts + phrases).distinct().map { WordEntry(category, it, 1) }
+    }
+
     private fun loadPreferences() {
         val p = getSharedPreferences("echos_preferences", MODE_PRIVATE)
         // GhostTube 6.2.5 initialise son coefficient interne B à 0,5.
@@ -209,6 +260,11 @@ class MainActivity : Activity(), SensorEventListener {
         val categoryAliases = mapOf("Personnes" to "Personnes et identité", "Sensations" to "Sensations et corps")
         if (cats.isEmpty()) activeCategories.addAll(baseEntries.map { it.category }.distinct())
         else activeCategories.addAll(cats.map { categoryAliases[it] ?: it })
+        // Active une seule fois la catégorie de mythologie grecque sur les installations existantes.
+        if (!p.getBoolean("greek_mythology_v1_initialized", false)) {
+            activeCategories.add("Mythologie grecque")
+            p.edit().putBoolean("greek_mythology_v1_initialized", true).apply()
+        }
         val savedCats = p.getString("custom_categories", "")!!.split("\n").filter { it.isNotBlank() }
         customCategories.addAll(savedCats)
         try {
