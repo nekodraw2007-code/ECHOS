@@ -918,24 +918,24 @@ class MainActivity : Activity(), SensorEventListener {
     private fun refreshSensorStatus() {
         if (!::sensorLabel.isInitialized) return
         val hasMag = magnetic != null || magneticUncalibrated != null
-        val hasFallback = pressureSensor != null || humiditySensor != null || ambientTemperatureSensor != null
+        val hasFallback = accelerometer != null || accelerometerUncalibrated != null || gyroscope != null || gyroscopeUncalibrated != null
         sensorLabel.text = "Magnétomètre : " + if (hasMag) "disponible" else "absent"
         sensorLabel.append("\nProximité : " + if (proximity != null) "disponible" else "absent")
         sensorLabel.append("\nLuminosité : " + if (lightSensor != null) "disponible" else "absent")
         sensorLabel.append("\nPression : " + if (pressureSensor != null) "disponible" else "absent")
         sensorLabel.append("\nHumidité : " + if (humiditySensor != null) "disponible" else "absent")
         sensorLabel.append("\nTempérature ambiante : " + if (ambientTemperatureSensor != null) "disponible" else "absent")
-        sensorLabel.append("\nAccéléromètre : " + if (accelerometer != null || accelerometerUncalibrated != null) "disponible (non utilisé pour les mots)" else "absent")
-        sensorLabel.append("\nGyroscope : " + if (gyroscope != null || gyroscopeUncalibrated != null) "disponible (non utilisé pour les mots)" else "absent")
+        sensorLabel.append("\nAccéléromètre : " + if (accelerometer != null || accelerometerUncalibrated != null) "disponible (signature filtrée)" else "absent")
+        sensorLabel.append("\nGyroscope : " + if (gyroscope != null || gyroscopeUncalibrated != null) "disponible (signature filtrée)" else "absent")
         currentMode = when {
             hasMag -> "MAGNÉTIQUE"
-            hasFallback -> "SIGNATURE ENVIRONNEMENTALE SANS MAGNÉTOMÈTRE"
+            hasFallback -> "SIGNATURE NUMÉRIQUE SANS MAGNÉTOMÈTRE"
             else -> "INDISPONIBLE"
         }
         statusView.text = when {
             hasMag && calibrated -> "Magnétomètre prêt · calibration enregistrée"
             hasMag -> "Magnétomètre prêt · calibration facultative"
-            hasFallback -> "Mode alternatif prêt · pression, humidité ou température" 
+            hasFallback -> "Mode alternatif prêt · filtre numérique accéléromètre/gyroscope"
             else -> "Aucun capteur environnemental compatible"
         }
         statusView.setTextColor(if (hasMag || hasFallback) orange else red)
@@ -956,14 +956,15 @@ class MainActivity : Activity(), SensorEventListener {
                 magneticThread = null
             }
         } else {
-            // Sans magnétomètre : aucun mot ne peut être déclenché par un mouvement.
-            // On n'écoute que les capteurs environnementaux lents, indépendants
-            // de l'orientation et de la manipulation du téléphone.
-            accelerometerThread = HandlerThread("EnvironmentalSignatureThread").apply { start() }
+            // Même architecture que GhostTube : sans magnétomètre, l'accéléromètre
+            // et le gyroscope fournissent des valeurs brutes transformées en signatures.
+            // Le filtre numérique rare décide si une valeur produit un mot : le
+            // simple mouvement ne déclenche donc pas directement une réponse.
+            accelerometerThread = HandlerThread("FallbackSignatureThread").apply { start() }
             val handler = Handler(accelerometerThread!!.looper)
-            listOfNotNull(pressureSensor, humiditySensor, ambientTemperatureSensor)
+            listOfNotNull(accelerometer ?: accelerometerUncalibrated, gyroscope ?: gyroscopeUncalibrated)
                 .forEach { sensor ->
-                    if (sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, handler)) {
+                    if (sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI, handler)) {
                         registeredSensorTypes.add(sensor.type)
                     }
                 }
@@ -1051,13 +1052,19 @@ class MainActivity : Activity(), SensorEventListener {
                     (v[i] - gravityVector[i]).toDouble()
                 }
                 val linearNorm = sqrt(linear[0]*linear[0] + linear[1]*linear[1] + linear[2]*linear[2])
-                // L'accéléromètre est uniquement informatif : il ne déclenche jamais de mot.
+                val magnitude = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
+                accelerationMagnitude = magnitude.toFloat()
+                if (sessionActive && magnetic == null && magneticUncalibrated == null) {
+                    processInertialSignature(event.sensor.type, magnitude)
+                }
 
             }
             Sensor.TYPE_GYROSCOPE, 15, 16 -> {
                 val preciseRotation = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 rotationMagnitude = preciseRotation.toFloat()
-                // Le gyroscope est uniquement informatif : il ne déclenche jamais de mot.
+                if (sessionActive && magnetic == null && magneticUncalibrated == null) {
+                    processInertialSignature(event.sensor.type, preciseRotation)
+                }
 
             }
             Sensor.TYPE_PROXIMITY -> {
@@ -1170,9 +1177,9 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         val hasMagnetometer = magnetic != null || magneticUncalibrated != null
-        val hasEnvironmentalFallback = pressureSensor != null || humiditySensor != null || ambientTemperatureSensor != null
+        val hasEnvironmentalFallback = accelerometer != null || accelerometerUncalibrated != null || gyroscope != null || gyroscopeUncalibrated != null
         if (!hasMagnetometer && !hasEnvironmentalFallback) {
-            toast("Aucun magnétomètre ni capteur environnemental lent (pression, humidité, température) disponible. Les mouvements ne seront pas utilisés pour générer des mots.")
+            toast("Aucun magnétomètre, accéléromètre ou gyroscope compatible n'est disponible.")
             return
         }
         // La calibration est facultative : les signatures sont calculées depuis les valeurs brutes.
@@ -1295,33 +1302,33 @@ class MainActivity : Activity(), SensorEventListener {
         val pool = activeWordPool()
         if (pool.isEmpty()) return
 
-        // Chaque entrée du dictionnaire possède une signature numérique persistante.
-        // La mesure du champ magnétique est convertie dans le même espace numérique,
-        // puis comparée aux signatures des mots. Une fenêtre stricte évite les tirages
-        // systématiques à chaque lecture du capteur.
-        val sensorCode = signatureDigits(magnitude, x, y, z)
-        val sensorValue = sensorCode.toLongOrNull() ?: return
-        val closest = pool.minByOrNull { entry -> numericSignatureDistance(sensorValue, wordNumericSignature(entry)) }
-            ?: return
-        val distance = numericSignatureDistance(sensorValue, wordNumericSignature(closest))
+        // Reproduction du filtre magnétique observé dans GhostTube 6.2.5 :
+        // extraction de la partie décimale, retrait des trois premiers chiffres,
+        // puis validation uniquement si les quatre premiers chiffres sont proches
+        // de 0000 (ou de 9999). Le bloc suivant sert d'index de dictionnaire.
         val sensitivityValue = sensitivity.coerceIn(0f, 1f)
-        val acceptanceRadius = (90L + sensitivityValue * 210f).toLong()
-        if (distance > acceptanceRadius) return
-
-        val signature = sensorCode
-        lastMagneticEventAt = now
-        lastMagneticSignature = signature
-        magneticReference = magnitude
-        magneticReferenceVector = doubleArrayOf(x, y, z)
-        magneticDelta = if (baseline > 0f) abs(magnitude - baseline.toDouble()).toFloat() else 0f
-
-        val maxCooldownSeconds = (38f + (1f - sensitivityValue) * 70f).toLong()
-        nextWordAt = now + Random.nextLong(12L, maxCooldownSeconds.coerceAtLeast(13L)) * 1_000L
-        emitWord(
-            closest,
-            "signature magnétique · %.2f µT · code capteur %06d · code du mot %06d · écart %d".format(Locale.FRANCE, magnitude, sensorValue, wordNumericSignature(closest), distance),
-            signature
-        )
+        val decimal = decimalSignatureDigits(magnitude) ?: return
+        val digits = repeatDigits(decimal.drop(3), 20) ?: return
+        val indexWidth = (pool.size * 10_000).toString().length - 1
+        if (indexWidth <= 0 || indexWidth > digits.length) return
+        var encoded = digits.take(indexWidth).toLongOrNull() ?: return
+        val remainder = encoded % 10_000L
+        val tolerance = 10L + (sensitivityValue * 90f).toLong()
+        if (remainder == 0L || remainder <= tolerance) {
+            encoded -= remainder
+            val index = (encoded / 10_000L).toInt()
+            if (index !in 0 until pool.size) return
+            val entry = orderedEntry(pool, index) ?: return
+            val signature = digits.take(20)
+            lastMagneticEventAt = now
+            lastMagneticSignature = signature
+            magneticReference = magnitude
+            magneticReferenceVector = doubleArrayOf(x, y, z)
+            magneticDelta = if (baseline > 0f) abs(magnitude - baseline.toDouble()).toFloat() else 0f
+            val maxDelay = ((1f - sensitivityValue) * 120f + 70f).toInt()
+            nextWordAt = now + Random.nextLong(10L, maxDelay.coerceAtLeast(11).toLong()) * 1_000L
+            emitWord(entry, "signature magnétique GhostTube · code $signature · index $index", signature)
+        }
     }
 
     private fun numericSignatureDistance(a: Long, b: Long): Long {
@@ -1330,55 +1337,59 @@ class MainActivity : Activity(), SensorEventListener {
         return minOf(direct, space - direct)
     }
 
+    private fun decimalSignatureDigits(value: Double): String? {
+        if (!value.isFinite()) return null
+        val decimal = BigDecimal(abs(value)).toPlainString().substringAfter(".", "")
+        return decimal.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+    }
+
+    private fun repeatDigits(value: String, minimumLength: Int): String? {
+        if (value.isEmpty()) return null
+        val result = StringBuilder(value)
+        while (result.length < minimumLength) result.append(value)
+        return result.toString()
+    }
+
     @Synchronized
-    private fun processInertialSignature(sensorType: Int, magnitude: Double, threshold: Double) {
+    private fun processInertialSignature(sensorType: Int, magnitude: Double) {
         if (!sessionActive || magnetic != null || magneticUncalibrated != null || !magnitude.isFinite()) return
-        val previous = lastMotionMagnitudes.put(sensorType, magnitude)
-        if (previous == null) return
-
-        val sensitivityValue = sensitivity.coerceIn(0f, 1f)
-        val delta = abs(magnitude - previous)
-
-        // La sensibilité agit réellement sur le seuil des capteurs.
-        // À 100 %, une variation mesurable mais modérée peut être retenue ;
-        // à faible sensibilité, seules les variations plus franches passent.
-        val adaptiveThreshold = when (sensorType) {
-            Sensor.TYPE_ACCELEROMETER, 35 -> 0.18 + (1.0 - sensitivityValue) * 0.90
-            Sensor.TYPE_GYROSCOPE, 15, 16 -> 0.06 + (1.0 - sensitivityValue) * 0.34
-            else -> threshold * (1.0 - sensitivityValue * 0.78)
-        }
-        if (delta < adaptiveThreshold) return
-
         val now = System.currentTimeMillis()
-        if (now < nextWordAt || now - lastMotionSignatureAt < 1_200L) return
-
+        if (now < nextWordAt || now - lastMotionSignatureAt < 1_000L) return
         val pool = activeWordPool()
         if (pool.isEmpty()) return
 
-        // La signature complète du capteur sélectionne l'entrée la plus proche
-        // dans le même espace numérique que les signatures stables des mots.
-        // On ne rejette plus presque toutes les mesures avec une fenêtre de
-        // quelques centaines d'unités sur un million.
-        val code = signatureDigits(sensorType.toDouble(), magnitude, delta, sensitivityValue.toDouble())
-        val sensorValue = code.toLongOrNull() ?: return
-        val closest = pool.minByOrNull { entry ->
-            numericSignatureDistance(sensorValue, wordNumericSignature(entry))
-        } ?: return
-        val distance = numericSignatureDistance(sensorValue, wordNumericSignature(closest))
+        // GhostTube ne transforme pas chaque secousse en mot. Il convertit la
+        // partie décimale de la magnitude en une suite de chiffres, la décale,
+        // puis n'accepte qu'une fenêtre très étroite sur les quatre premiers.
+        val decimal = decimalSignatureDigits(magnitude) ?: return
+        val repeated = repeatDigits(decimal, 20) ?: return
+        val signature = repeated.take(20)
+        val rotated = signature.substring(3) + signature.substring(0, 3)
+        val gate = rotated.take(4).toIntOrNull() ?: return
+        val sensitivityValue = sensitivity.coerceIn(0f, 1f)
+        val tolerance = (sensitivityValue * 30f).toInt() + 1
+        if (gate > tolerance && gate < 10_000 - tolerance) return
+
+        val indexWidth = kotlin.math.log10(pool.size.toDouble()).toInt()
+        if (indexWidth <= 0 || 5 + indexWidth > rotated.length) return
+        val index = rotated.substring(5, 5 + indexWidth).toIntOrNull() ?: return
+        val entry = orderedEntry(pool, index) ?: run {
+            shuffledWordIndexes.shuffle()
+            return
+        }
 
         lastMotionSignatureAt = now
-        // À sensibilité maximale : environ 4 à 7 s entre deux réponses.
-        // À sensibilité minimale : environ 18 à 24 s.
-        val minimumCooldown = 4L + ((1f - sensitivityValue) * 14f).toLong()
-        val maximumCooldown = minimumCooldown + 3L
-        nextWordAt = now + Random.nextLong(minimumCooldown, maximumCooldown + 1L) * 1_000L
-
+        shuffledWordIndexes.shuffle()
+        // Délai relevé dans le chemin accéléromètre/gyroscope de GhostTube 6.2.5.
+        val maxDelay = (((1f - sensitivityValue) * 45f) + 11f).toInt()
+        nextWordAt = now + Random.nextLong(10L, maxDelay.coerceAtLeast(11).toLong()) * 1_000L
         emitWord(
-            closest,
-            "signature inertielle · capteur $sensorType · code capteur $code · code du mot %06d · écart $distance · sensibilité ${(sensitivityValue * 100).toInt()} %%".format(Locale.FRANCE, wordNumericSignature(closest)),
-            code
+            entry,
+            "signature numérique inertielle · capteur $sensorType · code $signature · filtre $gate · index $index",
+            signature
         )
     }
+
     @Synchronized
     private fun processProximitySignature(distance: Double, maxRange: Double, isNear: Boolean) {
         val now = System.currentTimeMillis()
