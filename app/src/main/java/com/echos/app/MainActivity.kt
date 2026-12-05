@@ -96,6 +96,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var voiceInfoView: TextView
     private val motionSamples = mutableMapOf<String, MutableList<Double>>()
     private val motionStableSince = mutableMapOf<String, Long>()
+    private val motionLastMagnitude = mutableMapOf<String, Double>()
 
     private val baseEntries = mutableListOf<WordEntry>()
     private val customEntries = mutableListOf<WordEntry>()
@@ -1052,7 +1053,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 val linearNorm = sqrt(linear[0]*linear[0] + linear[1]*linear[1] + linear[2]*linear[2])
                 if (calibrating && magnetic == null && magneticUncalibrated == null) collectCalibration(linearNorm.toFloat())
-                else if (sessionActive) processGhostTubeMotionSignature(v[0].toDouble(), v[1].toDouble(), v[2].toDouble(), "accéléromètre")
+                else if (sessionActive) processGhostTubeMotionSignature(linear[0], linear[1], linear[2], "accéléromètre")
             }
             Sensor.TYPE_GYROSCOPE, 15, 16 -> {
                 val preciseRotation = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
@@ -1324,6 +1325,18 @@ class MainActivity : Activity(), SensorEventListener {
         // les répète jusqu'à 20 chiffres puis fait pivoter les trois premiers chiffres.
         val magnitude = sqrt(x * x + y * y + z * z)
         if (!magnitude.isFinite() || magnitude <= 0.0) return
+
+        // Ne pas laisser la gravité ou le bruit de repos déclencher des mots.
+        // On attend une variation mesurable par rapport au dernier niveau de référence.
+        val movementThreshold = if (source == "gyroscope") 0.035 else 0.22
+        val previousMagnitude = motionLastMagnitude[source]
+        if (previousMagnitude == null) {
+            motionLastMagnitude[source] = magnitude
+            return
+        }
+        if (abs(magnitude - previousMagnitude) < movementThreshold) return
+        motionLastMagnitude[source] = magnitude
+
         val decimal = BigDecimal.valueOf(abs(magnitude)).toPlainString().substringAfter(".", "")
         if (decimal.isEmpty()) return
         val repeated = buildString {
@@ -1344,8 +1357,10 @@ class MainActivity : Activity(), SensorEventListener {
         val index = Math.floorMod(rawIndex, pool.size.toLong()).toInt()
         val entry = pool[index]
         val signature = "$source:$signatureDigits:$index"
-        val cooldownMax = (11L + ((1f - sensitivity.coerceIn(0f, 1f)) * 45f).toLong()).coerceAtLeast(12L)
-        nextWordAt = now + Random.nextLong(5L, cooldownMax) * 1_000L
+        // GhostTube garde un délai nettement plus long que l'ancien ECHOS :
+        // 10–20 s à sensibilité maximale, jusqu'à environ 44 s à sensibilité minimale.
+        val cooldownMax = (21L + ((1f - sensitivity.coerceIn(0f, 1f)) * 24f).toLong()).coerceAtLeast(11L)
+        nextWordAt = now + Random.nextLong(10L, cooldownMax) * 1_000L
         emitWord(
             entry,
             "signature de mouvement · $source · magnitude %.3f".format(Locale.FRANCE, magnitude),
