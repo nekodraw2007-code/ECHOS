@@ -1073,10 +1073,8 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun startCalibration() {
-        if (magnetic == null && magneticUncalibrated == null && accelerometer == null &&
-            accelerometerUncalibrated == null && linearAccelerometer == null && gyroscope == null &&
-            gyroscopeUncalibrated == null) {
-            toast("Aucun capteur ne permet une calibration sur cet appareil.")
+        if (magnetic == null && magneticUncalibrated == null) {
+            toast("La calibration ECHOS nécessite un magnétomètre sur cet appareil.")
             return
         }
         calibrationValues.clear()
@@ -1161,11 +1159,9 @@ class MainActivity : Activity(), SensorEventListener {
             addHistory("Session arrêtée")
             return
         }
-        val hasAnySensor = magnetic != null || magneticUncalibrated != null || accelerometer != null ||
-            accelerometerUncalibrated != null || linearAccelerometer != null || gyroscope != null ||
-            gyroscopeUncalibrated != null || proximity != null
-        if (!hasAnySensor) {
-            toast("Aucun capteur de mouvement ou magnétique disponible sur cet appareil.")
+        val hasMagnetometer = magnetic != null || magneticUncalibrated != null
+        if (!hasMagnetometer) {
+            toast("ECHOS nécessite un magnétomètre : les mouvements du téléphone ne déclenchent aucun mot.")
             return
         }
         // La calibration est facultative : les signatures sont calculées depuis les valeurs brutes.
