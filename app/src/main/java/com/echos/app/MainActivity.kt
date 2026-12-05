@@ -71,6 +71,12 @@ class MainActivity : Activity(), SensorEventListener {
     private var gyroscopeUncalibrated: Sensor? = null
     private var linearAccelerometer: Sensor? = null
     private var proximity: Sensor? = null
+    private var lightSensor: Sensor? = null
+    private var pressureSensor: Sensor? = null
+    private var humiditySensor: Sensor? = null
+    private var ambientTemperatureSensor: Sensor? = null
+    private val fallbackLastValues = mutableMapOf<Int, Double>()
+    private var fallbackLastProximityNear: Boolean? = null
     private var accelerometerThread: HandlerThread? = null
     private var gyroscopeThread: HandlerThread? = null
     private var magneticThread: HandlerThread? = null
@@ -158,6 +164,10 @@ class MainActivity : Activity(), SensorEventListener {
         gyroscopeUncalibrated = if (gyroscope == null) sensors.getDefaultSensor(16) else null
         linearAccelerometer = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
         proximity = sensors.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+        lightSensor = sensors.getDefaultSensor(Sensor.TYPE_LIGHT)
+        pressureSensor = sensors.getDefaultSensor(Sensor.TYPE_PRESSURE)
+        humiditySensor = sensors.getDefaultSensor(Sensor.TYPE_RELATIVE_HUMIDITY)
+        ambientTemperatureSensor = sensors.getDefaultSensor(Sensor.TYPE_AMBIENT_TEMPERATURE)
         loadDictionary()
         loadPreferences()
         initializeFirebaseSync()
@@ -905,21 +915,29 @@ class MainActivity : Activity(), SensorEventListener {
     private fun refreshSensorStatus() {
         if (!::sensorLabel.isInitialized) return
         val hasMag = magnetic != null || magneticUncalibrated != null
+        val hasFallback = proximity != null || lightSensor != null || pressureSensor != null ||
+            humiditySensor != null || ambientTemperatureSensor != null
         sensorLabel.text = "Magnétomètre : " + if (hasMag) "disponible" else "absent"
-        sensorLabel.append("\nAccéléromètre : " + if (accelerometer != null || accelerometerUncalibrated != null) "disponible" else "absent")
-        sensorLabel.append("\nGyroscope : " + if (gyroscope != null || gyroscopeUncalibrated != null) "disponible" else "absent")
-        sensorLabel.append("\nAccéléromètre linéaire : " + if (linearAccelerometer != null) "disponible" else "absent")
         sensorLabel.append("\nProximité : " + if (proximity != null) "disponible" else "absent")
-        currentMode = if (hasMag) "MULTICAPTEURS" else "MOUVEMENT / PROXIMITÉ"
-        val hasMotionOrProximity = accelerometer != null || accelerometerUncalibrated != null ||
-            linearAccelerometer != null || gyroscope != null || gyroscopeUncalibrated != null || proximity != null
-        statusView.text = when {
-            !hasMag && !hasMotionOrProximity -> "Aucun capteur compatible détecté"
-            calibrated -> "Capteurs prêts · calibration enregistrée"
-            else -> "Capteurs prêts · calibration facultative"
+        sensorLabel.append("\nLuminosité : " + if (lightSensor != null) "disponible" else "absent")
+        sensorLabel.append("\nPression : " + if (pressureSensor != null) "disponible" else "absent")
+        sensorLabel.append("\nHumidité : " + if (humiditySensor != null) "disponible" else "absent")
+        sensorLabel.append("\nTempérature ambiante : " + if (ambientTemperatureSensor != null) "disponible" else "absent")
+        sensorLabel.append("\nAccéléromètre : " + if (accelerometer != null || accelerometerUncalibrated != null) "disponible (diagnostic uniquement)" else "absent")
+        sensorLabel.append("\nGyroscope : " + if (gyroscope != null || gyroscopeUncalibrated != null) "disponible (diagnostic uniquement)" else "absent")
+        currentMode = when {
+            hasMag -> "MAGNÉTIQUE"
+            hasFallback -> "ENVIRONNEMENTAL SANS MAGNÉTOMÈTRE"
+            else -> "INDISPONIBLE"
         }
-        statusView.setTextColor(if (hasMag || hasMotionOrProximity) orange else red)
-        fieldView.text = if (hasMag) "%.1f µT".format(Locale.FRANCE, magneticMagnitude) else "INDISPONIBLE"
+        statusView.text = when {
+            hasMag && calibrated -> "Magnétomètre prêt · calibration enregistrée"
+            hasMag -> "Magnétomètre prêt · calibration facultative"
+            hasFallback -> "Mode alternatif prêt · capteurs environnementaux"
+            else -> "Aucun capteur environnemental compatible"
+        }
+        statusView.setTextColor(if (hasMag || hasFallback) orange else red)
+        fieldView.text = if (hasMag) "%.1f µT".format(Locale.FRANCE, magneticMagnitude) else "MODE ALTERNATIF"
     }
 
     // GhostTube utilise un HandlerThread distinct par capteur et un délai de 2.
@@ -935,43 +953,24 @@ class MainActivity : Activity(), SensorEventListener {
                 magneticThread?.quitSafely()
                 magneticThread = null
             }
-        }
-        val accelSensor = accelerometer ?: accelerometerUncalibrated
-        if (accelSensor != null || linearAccelerometer != null) {
-            accelerometerThread = HandlerThread("AccelerometerThread").apply { start() }
-            val handler = Handler(accelerometerThread!!.looper)
-            if (accelSensor != null && sensors.registerListener(this, accelSensor, 2, handler)) {
-                registeredSensorTypes.add(accelSensor.type)
-            }
-            if (linearAccelerometer != null && sensors.registerListener(this, linearAccelerometer, 2, handler)) {
-                registeredSensorTypes.add(linearAccelerometer!!.type)
-            }
-            if (accelSensor == null && linearAccelerometer == null ||
-                accelSensor != null && accelSensor.type !in registeredSensorTypes ||
-                linearAccelerometer != null && linearAccelerometer!!.type !in registeredSensorTypes) {
-                if (registeredSensorTypes.none { it == Sensor.TYPE_ACCELEROMETER || it == 35 || it == Sensor.TYPE_LINEAR_ACCELERATION }) {
-                    accelerometerThread?.quitSafely()
-                    accelerometerThread = null
+        } else {
+            // Sans magnétomètre, ne jamais utiliser l'accéléromètre ni le gyroscope
+            // pour sélectionner un mot : uniquement des capteurs environnementaux.
+            val fallback = listOfNotNull(
+                proximity, lightSensor, pressureSensor, humiditySensor, ambientTemperatureSensor
+            )
+            if (fallback.isNotEmpty()) {
+                proximityThread = HandlerThread("EnvironmentalFallbackThread").apply { start() }
+                val handler = Handler(proximityThread!!.looper)
+                fallback.forEach { sensor ->
+                    if (sensors.registerListener(this, sensor, 2, handler)) {
+                        registeredSensorTypes.add(sensor.type)
+                    }
                 }
-            }
-        }
-        val gyroSensor = gyroscope ?: gyroscopeUncalibrated
-        if (gyroSensor != null) {
-            gyroscopeThread = HandlerThread("GyroscopeThread").apply { start() }
-            if (sensors.registerListener(this, gyroSensor, 2, Handler(gyroscopeThread!!.looper))) {
-                registeredSensorTypes.add(gyroSensor.type)
-            } else {
-                gyroscopeThread?.quitSafely()
-                gyroscopeThread = null
-            }
-        }
-        if (proximity != null) {
-            proximityThread = HandlerThread("ProximitySensorThread").apply { start() }
-            if (sensors.registerListener(this, proximity, 2, Handler(proximityThread!!.looper))) {
-                registeredSensorTypes.add(proximity!!.type)
-            } else {
-                proximityThread?.quitSafely()
-                proximityThread = null
+                if (registeredSensorTypes.isEmpty()) {
+                    proximityThread?.quitSafely()
+                    proximityThread = null
+                }
             }
         }
         return registeredSensorTypes.size
@@ -1061,20 +1060,46 @@ class MainActivity : Activity(), SensorEventListener {
 
             }
             Sensor.TYPE_PROXIMITY -> {
-                if (!sessionActive || v.isEmpty()) return
+                if (!sessionActive || v.isEmpty() || magnetic != null || magneticUncalibrated != null) return
                 val maxRange = event.sensor.maximumRange.toDouble()
-                val isNear = v[0].toDouble() < maxRange
-                val previous = lastProximityNear
-                lastProximityNear = isNear
-                // La proximité sert uniquement d'information de capteur : couvrir le téléphone
-                // avec la main ne doit jamais déclencher un mot.
+                val distance = v[0].toDouble()
+                val isNear = distance < maxRange
+                val previous = fallbackLastProximityNear
+                fallbackLastProximityNear = isNear
+                // La proximité est un capteur environnemental (objet proche), pas un capteur
+                // de mouvement du téléphone. Seul un changement proche/éloigné peut contribuer.
+                if (previous != null && previous != isNear) {
+                    processEnvironmentalFallback(
+                        Sensor.TYPE_PROXIMITY,
+                        distance,
+                        if (isNear) 1.0 else 0.0,
+                        maxRange.coerceAtLeast(1.0),
+                        "proximité"
+                    )
+                }
+            }
+            Sensor.TYPE_LIGHT -> {
+                if (!sessionActive || v.isEmpty() || magnetic != null || magneticUncalibrated != null) return
+                processEnvironmentalFallback(Sensor.TYPE_LIGHT, v[0].toDouble(), event.sensor.maximumRange.toDouble().coerceAtLeast(1.0), 0.0, "luminosité")
+            }
+            Sensor.TYPE_PRESSURE -> {
+                if (!sessionActive || v.isEmpty() || magnetic != null || magneticUncalibrated != null) return
+                processEnvironmentalFallback(Sensor.TYPE_PRESSURE, v[0].toDouble(), 0.0, 0.0, "pression")
+            }
+            Sensor.TYPE_RELATIVE_HUMIDITY -> {
+                if (!sessionActive || v.isEmpty() || magnetic != null || magneticUncalibrated != null) return
+                processEnvironmentalFallback(Sensor.TYPE_RELATIVE_HUMIDITY, v[0].toDouble(), 0.0, 0.0, "humidité")
+            }
+            Sensor.TYPE_AMBIENT_TEMPERATURE -> {
+                if (!sessionActive || v.isEmpty() || magnetic != null || magneticUncalibrated != null) return
+                processEnvironmentalFallback(Sensor.TYPE_AMBIENT_TEMPERATURE, v[0].toDouble(), 0.0, 0.0, "température")
             }
         }
     }
 
     private fun startCalibration() {
         if (magnetic == null && magneticUncalibrated == null) {
-            toast("La calibration ECHOS nécessite un magnétomètre sur cet appareil.")
+            toast("Calibration magnétique indisponible : le mode alternatif fonctionne automatiquement sans calibration.")
             return
         }
         calibrationValues.clear()
@@ -1160,8 +1185,10 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         val hasMagnetometer = magnetic != null || magneticUncalibrated != null
-        if (!hasMagnetometer) {
-            toast("ECHOS nécessite un magnétomètre : les mouvements du téléphone ne déclenchent aucun mot.")
+        val hasEnvironmentalFallback = proximity != null || lightSensor != null || pressureSensor != null ||
+            humiditySensor != null || ambientTemperatureSensor != null
+        if (!hasMagnetometer && !hasEnvironmentalFallback) {
+            toast("Aucun capteur magnétique ou environnemental compatible n'est disponible sur cet appareil.")
             return
         }
         // La calibration est facultative : les signatures sont calculées depuis les valeurs brutes.
@@ -1180,6 +1207,8 @@ class MainActivity : Activity(), SensorEventListener {
         motionTriggerActive.clear()
         motionReferenceMagnitude.clear()
         lastProximityNear = null
+        fallbackLastProximityNear = null
+        fallbackLastValues.clear()
         gravityInitialized = false
         motionSamples.clear()
         motionStableSince.clear()
@@ -1337,6 +1366,55 @@ class MainActivity : Activity(), SensorEventListener {
         val entry = selectSignatureEntry(pool, signature) ?: return
         nextWordAt = now + cooldownForSignature(signature)
         emitWord(entry, if (isNear) "signature de proximité · proche" else "signature de proximité · éloigné", signature)
+    }
+
+    @Synchronized
+    private fun processEnvironmentalFallback(
+        sensorType: Int,
+        value: Double,
+        secondary: Double,
+        tertiary: Double,
+        label: String
+    ) {
+        if (!sessionActive || magnetic != null || magneticUncalibrated != null || !value.isFinite()) return
+        val previous = fallbackLastValues.put(sensorType, value)
+        if (previous == null || !previous.isFinite()) return
+
+        val delta = abs(value - previous)
+        val sensitivityValue = sensitivity.coerceIn(0f, 1f)
+        val scale = 1f - sensitivityValue * 0.8f
+        val threshold = when (sensorType) {
+            Sensor.TYPE_LIGHT -> maxOf(0.5, abs(previous) * 0.025) * scale
+            Sensor.TYPE_PRESSURE -> 0.015 * scale
+            Sensor.TYPE_RELATIVE_HUMIDITY -> 0.15 * scale
+            Sensor.TYPE_AMBIENT_TEMPERATURE -> 0.08 * scale
+            Sensor.TYPE_PROXIMITY -> 0.5
+            else -> return
+        }
+        if (delta < threshold) return
+
+        val now = System.currentTimeMillis()
+        if (now < nextWordAt) return
+        val pool = activeWordPool()
+        if (pool.isEmpty()) return
+
+        val signature = signatureDigits(
+            sensorType.toDouble(),
+            previous,
+            value,
+            delta,
+            secondary,
+            tertiary
+        )
+        val entry = selectSignatureEntry(pool, signature) ?: return
+        val maxCooldownSeconds = (20f + (1f - sensitivityValue) * 40f).toLong()
+        val cooldownSeconds = Random.nextLong(6L, maxCooldownSeconds.coerceAtLeast(7L))
+        nextWordAt = now + cooldownSeconds * 1_000L
+        emitWord(
+            entry,
+            "signature environnementale · $label · variation %.3f".format(Locale.FRANCE, delta),
+            signature
+        )
     }
 
     private fun isMotionStable(source: String, magnitude: Double, now: Long): Boolean {
