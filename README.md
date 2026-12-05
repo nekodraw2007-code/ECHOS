@@ -1,3 +1,10 @@
+## Version 1.9.0
+- Chaque entrée du dictionnaire (y compris les mots personnalisés) possède une signature numérique stable sur 6 chiffres.
+- Les mesures du magnétomètre ou les signatures inertielle accéléromètre/gyroscope sont comparées aux signatures des mots.
+- Sans magnétomètre, ECHOS n'utilise plus la proximité ni la luminosité pour déclencher un mot : les micro-variations inertielles sont filtrées et une fenêtre de correspondance stricte est appliquée.
+- Le journal affiche le code du capteur et la signature numérique du mot sélectionné.
+- La sélection reste expérimentale : les capteurs peuvent être influencés par les mouvements, les objets et l'environnement.
+
 # ECHOS — application Android
 
 ECHOS est une application Android autonome, développée dans ce dépôt indépendant.
