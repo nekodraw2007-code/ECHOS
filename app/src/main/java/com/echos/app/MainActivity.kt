@@ -1397,7 +1397,7 @@ class MainActivity : Activity(), SensorEventListener {
 
         emitWord(
             closest,
-            "signature inertielle · capteur $sensorType · code capteur $code · code du mot %06d · écart $distance · sensibilité ${(sensitivityValue * 100).toInt()} %".format(Locale.FRANCE, wordNumericSignature(closest)),
+            "signature inertielle · capteur $sensorType · code capteur $code · code du mot %06d · écart $distance · sensibilité ${(sensitivityValue * 100).toInt()} %%".format(Locale.FRANCE, wordNumericSignature(closest)),
             code
         )
     }
