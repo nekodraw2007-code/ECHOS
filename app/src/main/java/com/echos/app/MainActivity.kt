@@ -929,13 +929,13 @@ class MainActivity : Activity(), SensorEventListener {
         sensorLabel.append("\nGyroscope : " + if (gyroscope != null || gyroscopeUncalibrated != null) "disponible (signature filtrée)" else "absent")
         currentMode = when {
             hasMag -> "MAGNÉTIQUE"
-            hasFallback -> "SIGNATURE NUMÉRIQUE SANS MAGNÉTOMÈTRE"
+            hasFallback -> "SIGNATURES GHOSTTUBE · MAGNÉTIQUE + INERTIELLE"
             else -> "INDISPONIBLE"
         }
         statusView.text = when {
             hasMag && calibrated -> "Magnétomètre prêt · calibration enregistrée"
             hasMag -> "Magnétomètre prêt · calibration facultative"
-            hasFallback -> "Mode alternatif prêt · filtre numérique accéléromètre/gyroscope"
+            hasFallback -> "Capteurs prêts · signatures numériques magnétique, accéléromètre et gyroscope"
             else -> "Aucun capteur environnemental compatible"
         }
         statusView.setTextColor(if (hasMag || hasFallback) orange else red)
@@ -946,6 +946,9 @@ class MainActivity : Activity(), SensorEventListener {
     // Les capteurs ne sont abonnés que pendant l'écoute.
     private fun startGhostTubeSensorListeners(): Int {
         stopGhostTubeSensorListeners()
+
+        // GhostTube 6.2.5 écoute les trois familles de capteurs en même temps.
+        // Chaque capteur possède son HandlerThread et utilise le délai Android 2.
         val magSensor = magnetic ?: magneticUncalibrated
         if (magSensor != null) {
             magneticThread = HandlerThread("MagnetometerSensorThread").apply { start() }
@@ -955,22 +958,27 @@ class MainActivity : Activity(), SensorEventListener {
                 magneticThread?.quitSafely()
                 magneticThread = null
             }
-        } else {
-            // Même architecture que GhostTube : sans magnétomètre, l'accéléromètre
-            // et le gyroscope fournissent des valeurs brutes transformées en signatures.
-            // Le filtre numérique rare décide si une valeur produit un mot : le
-            // simple mouvement ne déclenche donc pas directement une réponse.
-            accelerometerThread = HandlerThread("FallbackSignatureThread").apply { start() }
-            val handler = Handler(accelerometerThread!!.looper)
-            listOfNotNull(accelerometer ?: accelerometerUncalibrated, gyroscope ?: gyroscopeUncalibrated)
-                .forEach { sensor ->
-                    if (sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI, handler)) {
-                        registeredSensorTypes.add(sensor.type)
-                    }
-                }
-            if (registeredSensorTypes.isEmpty()) {
+        }
+
+        val accelSensor = accelerometer ?: accelerometerUncalibrated
+        if (accelSensor != null) {
+            accelerometerThread = HandlerThread("AccelerometerThread").apply { start() }
+            if (sensors.registerListener(this, accelSensor, 2, Handler(accelerometerThread!!.looper))) {
+                registeredSensorTypes.add(accelSensor.type)
+            } else {
                 accelerometerThread?.quitSafely()
                 accelerometerThread = null
+            }
+        }
+
+        val gyroSensor = gyroscope ?: gyroscopeUncalibrated
+        if (gyroSensor != null) {
+            gyroscopeThread = HandlerThread("GyroscopeThread").apply { start() }
+            if (sensors.registerListener(this, gyroSensor, 2, Handler(gyroscopeThread!!.looper))) {
+                registeredSensorTypes.add(gyroSensor.type)
+            } else {
+                gyroscopeThread?.quitSafely()
+                gyroscopeThread = null
             }
         }
         return registeredSensorTypes.size
@@ -1009,12 +1017,11 @@ class MainActivity : Activity(), SensorEventListener {
         val v = event.values
         when (event.sensor.type) {
             Sensor.TYPE_MAGNETIC_FIELD, Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED -> {
-                // Le capteur non calibré expose le biais estimé dans les trois
-                // valeurs suivantes : on le retire pour obtenir un champ corrigé.
-                val uncalibrated = event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED && v.size >= 6
-                val x = if (uncalibrated) v[0] - v[3] else v[0]
-                val y = if (uncalibrated) v[1] - v[4] else v[1]
-                val z = if (uncalibrated) v[2] - v[5] else v[2]
+                // GhostTube lit directement les trois valeurs brutes du capteur,
+                // y compris lorsque le capteur est de type non calibré (14).
+                val x = v[0]
+                val y = v[1]
+                val z = v[2]
                 val preciseMagnitude = sqrt(x.toDouble()*x + y.toDouble()*y + z.toDouble()*z)
                 magneticMagnitude = preciseMagnitude.toFloat()
                 magneticDelta = if (baseline > 0f) abs(preciseMagnitude - baseline.toDouble()).toFloat() else 0f
@@ -1054,17 +1061,13 @@ class MainActivity : Activity(), SensorEventListener {
                 val linearNorm = sqrt(linear[0]*linear[0] + linear[1]*linear[1] + linear[2]*linear[2])
                 val magnitude = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 accelerationMagnitude = magnitude.toFloat()
-                if (sessionActive && magnetic == null && magneticUncalibrated == null) {
-                    processInertialSignature(event.sensor.type, magnitude)
-                }
+                if (sessionActive) processInertialSignature(event.sensor.type, magnitude)
 
             }
             Sensor.TYPE_GYROSCOPE, 15, 16 -> {
                 val preciseRotation = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 rotationMagnitude = preciseRotation.toFloat()
-                if (sessionActive && magnetic == null && magneticUncalibrated == null) {
-                    processInertialSignature(event.sensor.type, preciseRotation)
-                }
+                if (sessionActive) processInertialSignature(event.sensor.type, preciseRotation)
 
             }
             Sensor.TYPE_PROXIMITY -> {
@@ -1074,17 +1077,8 @@ class MainActivity : Activity(), SensorEventListener {
             Sensor.TYPE_LIGHT -> {
                 // Luminosité exclue : orienter ou déplacer le téléphone ne doit pas produire de mot.
             }
-            Sensor.TYPE_PRESSURE -> {
-                if (!sessionActive || v.isEmpty() || magnetic != null || magneticUncalibrated != null) return
-                processEnvironmentalFallback(Sensor.TYPE_PRESSURE, v[0].toDouble(), 0.0, 0.0, "pression")
-            }
-            Sensor.TYPE_RELATIVE_HUMIDITY -> {
-                if (!sessionActive || v.isEmpty() || magnetic != null || magneticUncalibrated != null) return
-                processEnvironmentalFallback(Sensor.TYPE_RELATIVE_HUMIDITY, v[0].toDouble(), 0.0, 0.0, "humidité")
-            }
-            Sensor.TYPE_AMBIENT_TEMPERATURE -> {
-                if (!sessionActive || v.isEmpty() || magnetic != null || magneticUncalibrated != null) return
-                processEnvironmentalFallback(Sensor.TYPE_AMBIENT_TEMPERATURE, v[0].toDouble(), 0.0, 0.0, "température")
+            Sensor.TYPE_PRESSURE, Sensor.TYPE_RELATIVE_HUMIDITY, Sensor.TYPE_AMBIENT_TEMPERATURE -> {
+                // Ces capteurs ne sont pas utilisés par le moteur de mots GhostTube.
             }
         }
     }
@@ -1220,9 +1214,8 @@ class MainActivity : Activity(), SensorEventListener {
         addHistory("Session démarrée · mode $currentMode")
     }
 
-    // ECHOS reprend le principe public de GhostTube : une signature numérique issue
-    // des capteurs sélectionne une entrée. L'algorithme propriétaire exact de GhostTube
-    // n'étant pas publié, cette implémentation est indépendante et ne prétend pas le copier.
+    // Moteur de signature reconstruit à partir du code décompilé de GhostTube 6.2.5
+    // (gv0.d / ep1.b). Les fonctions UI, dictionnaire et synchronisation restent ECHOS.
     private fun sensorFraction(value: Double): String {
         if (!value.isFinite()) return ""
         val decimal = BigDecimal(abs(value).toString()).toPlainString()
@@ -1293,41 +1286,47 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     @Synchronized
+    @Synchronized
     private fun processMagneticSignature(x: Double, y: Double, z: Double, magnitude: Double) {
-        if (!magnitude.isFinite() || magnitude <= 0.0 ||
-            !x.isFinite() || !y.isFinite() || !z.isFinite()) return
+        if (!magnitude.isFinite() || !x.isFinite() || !y.isFinite() || !z.isFinite()) return
 
         val now = System.currentTimeMillis()
-        if (now < nextWordAt || now - lastMagneticEventAt < 1_000L) return
+        // GhostTube partage le même verrou temporel entre magnétomètre,
+        // accéléromètre et gyroscope : D est une échéance, avec 1 seconde de marge.
+        if (now - nextWordAt < 1_000L) return
         val pool = activeWordPool()
         if (pool.isEmpty()) return
 
-        // Reproduction du filtre magnétique observé dans GhostTube 6.2.5 :
-        // extraction de la partie décimale, retrait des trois premiers chiffres,
-        // puis validation uniquement si les quatre premiers chiffres sont proches
-        // de 0000 (ou de 9999). Le bloc suivant sert d'index de dictionnaire.
         val sensitivityValue = sensitivity.coerceIn(0f, 1f)
         val decimal = decimalSignatureDigits(magnitude) ?: return
-        val digits = repeatDigits(decimal.drop(3), 20) ?: return
+        // gv0.d(): partie décimale, suppression des trois premiers chiffres,
+        // répétition jusqu'à plus de 20 chiffres, puis lecture des 20 premiers.
+        val digits = repeatDigits(decimal.drop(3), 21)?.take(20) ?: return
         val indexWidth = (pool.size * 10_000).toString().length - 1
         if (indexWidth <= 0 || indexWidth > digits.length) return
+
         var encoded = digits.take(indexWidth).toLongOrNull() ?: return
         val remainder = encoded % 10_000L
-        val tolerance = 2L + (sensitivityValue * 18f).toLong()
-        if (remainder == 0L || remainder <= tolerance) {
-            encoded -= remainder
-            val index = (encoded / 10_000L).toInt()
-            if (index !in 0 until pool.size) return
-            val entry = orderedEntry(pool, index) ?: return
-            val signature = digits.take(20)
-            lastMagneticEventAt = now
-            lastMagneticSignature = signature
-            magneticReference = magnitude
-            magneticReferenceVector = doubleArrayOf(x, y, z)
-            magneticDelta = if (baseline > 0f) abs(magnitude - baseline.toDouble()).toFloat() else 0f
-            val maxDelay = ((1f - sensitivityValue) * 180f + 120f).toInt()
-            nextWordAt = now + Random.nextLong(30L, maxDelay.coerceAtLeast(31).toLong()) * 1_000L
-            emitWord(entry, "signature magnétique GhostTube · code $signature · index $index", signature)
+        val tolerance = 10L + (sensitivityValue * 90f).toInt()
+        if (remainder > tolerance) return
+
+        encoded -= remainder
+        val index = (encoded / 10_000L).toInt()
+        // ep1.b(index) utilise l'index tel quel dans sa liste (indexation zéro),
+        // mais la branche magnétique de GhostTube exclut explicitement l'index 0.
+        if (index !in 1 until pool.size) return
+
+        val entry = orderedEntry(pool, index)
+        lastMagneticEventAt = now
+        lastMagneticSignature = digits
+        magneticReference = magnitude
+        magneticReferenceVector = doubleArrayOf(x, y, z)
+        magneticDelta = if (baseline > 0f) abs(magnitude - baseline.toDouble()).toFloat() else 0f
+
+        val maxDelaySeconds = ((1f - sensitivityValue) * 120f + 70f).toInt()
+        nextWordAt = now + Random.nextLong(10L, maxDelaySeconds.toLong()) * 1_000L
+        if (entry != null) {
+            emitWord(entry, "signature magnétique GhostTube · code $digits · index $index", digits)
         }
     }
 
@@ -1352,42 +1351,42 @@ class MainActivity : Activity(), SensorEventListener {
 
     @Synchronized
     private fun processInertialSignature(sensorType: Int, magnitude: Double) {
-        if (!sessionActive || magnetic != null || magneticUncalibrated != null || !magnitude.isFinite()) return
+        if (!sessionActive || !magnitude.isFinite()) return
         val now = System.currentTimeMillis()
-        if (now < nextWordAt || now - lastMotionSignatureAt < 1_000L) return
+        if (now - nextWordAt < 1_000L) return
         val pool = activeWordPool()
         if (pool.isEmpty()) return
 
-        // GhostTube ne transforme pas chaque secousse en mot. Il convertit la
-        // partie décimale de la magnitude en une suite de chiffres, la décale,
-        // puis n'accepte qu'une fenêtre très étroite sur les quatre premiers.
+        // Reproduction de la branche accéléromètre/gyroscope de gv0.d():
+        // magnitude brute, décimales répétées, rotation des trois premiers
+        // chiffres, filtre sur les quatre premiers chiffres et index dictionnaire.
         val decimal = decimalSignatureDigits(magnitude) ?: return
-        val repeated = repeatDigits(decimal, 20) ?: return
-        val signature = repeated.take(20)
+        val signature = repeatDigits(decimal, 20)?.take(20) ?: return
         val rotated = signature.substring(3) + signature.substring(0, 3)
-        val gate = rotated.take(4).toIntOrNull() ?: return
+        val gate = rotated.substring(0, 4).toIntOrNull() ?: return
         val sensitivityValue = sensitivity.coerceIn(0f, 1f)
-        val tolerance = (sensitivityValue * 8f).toInt() + 1
-        if (gate > tolerance && gate < 10_000 - tolerance) return
+        val tolerance = (sensitivityValue * 30f).toInt() + 1
 
-        val indexWidth = kotlin.math.log10(pool.size.toDouble()).toInt()
-        if (indexWidth <= 0 || 5 + indexWidth > rotated.length) return
-        val index = rotated.substring(5, 5 + indexWidth).toIntOrNull() ?: return
-        val entry = orderedEntry(pool, index) ?: run {
+        if (gate <= tolerance || gate >= 10_000 - tolerance) {
+            val indexWidth = kotlin.math.log10(pool.size.toDouble()).toInt()
+            if (indexWidth <= 0 || 5 + indexWidth > rotated.length) return
+            val index = rotated.substring(5, 5 + indexWidth).toIntOrNull() ?: return
+            val entry = orderedEntry(pool, index)
+
+            if (entry != null) {
+                val maxDelaySeconds = (((1f - sensitivityValue) * 45f + 1f).toInt()) + 10
+                nextWordAt = now + Random.nextLong(10L, maxDelaySeconds.toLong()) * 1_000L
+                emitWord(
+                    entry,
+                    "signature numérique inertielle GhostTube · capteur $sensorType · code $rotated · filtre $gate · index $index",
+                    rotated
+                )
+            }
+
+            // GhostTube mélange son ordre de dictionnaire après chaque filtre
+            // inertiel accepté, même si l'index ne correspond à aucune entrée.
             shuffledWordIndexes.shuffle()
-            return
         }
-
-        lastMotionSignatureAt = now
-        shuffledWordIndexes.shuffle()
-        // Délai relevé dans le chemin accéléromètre/gyroscope de GhostTube 6.2.5.
-        val maxDelay = (((1f - sensitivityValue) * 90f) + 45f).toInt()
-        nextWordAt = now + Random.nextLong(30L, maxDelay.coerceAtLeast(31).toLong()) * 1_000L
-        emitWord(
-            entry,
-            "signature numérique inertielle · capteur $sensorType · code $signature · filtre $gate · index $index",
-            signature
-        )
     }
 
     @Synchronized
