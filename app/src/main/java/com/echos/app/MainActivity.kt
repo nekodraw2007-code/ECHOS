@@ -1314,7 +1314,7 @@ class MainActivity : Activity(), SensorEventListener {
         val index = (encoded / 10_000L).toInt()
         // ep1.b(index) utilise l'index tel quel dans sa liste (indexation zéro),
         // mais la branche magnétique de GhostTube exclut explicitement l'index 0.
-        if (index !in 1 until pool.size) return
+        if (index !in 1..pool.size) return
 
         val entry = orderedEntry(pool, index)
         lastMagneticEventAt = now
