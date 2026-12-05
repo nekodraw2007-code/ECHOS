@@ -1313,7 +1313,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (indexWidth <= 0 || indexWidth > digits.length) return
         var encoded = digits.take(indexWidth).toLongOrNull() ?: return
         val remainder = encoded % 10_000L
-        val tolerance = 10L + (sensitivityValue * 90f).toLong()
+        val tolerance = 2L + (sensitivityValue * 18f).toLong()
         if (remainder == 0L || remainder <= tolerance) {
             encoded -= remainder
             val index = (encoded / 10_000L).toInt()
@@ -1325,8 +1325,8 @@ class MainActivity : Activity(), SensorEventListener {
             magneticReference = magnitude
             magneticReferenceVector = doubleArrayOf(x, y, z)
             magneticDelta = if (baseline > 0f) abs(magnitude - baseline.toDouble()).toFloat() else 0f
-            val maxDelay = ((1f - sensitivityValue) * 120f + 70f).toInt()
-            nextWordAt = now + Random.nextLong(10L, maxDelay.coerceAtLeast(11).toLong()) * 1_000L
+            val maxDelay = ((1f - sensitivityValue) * 180f + 120f).toInt()
+            nextWordAt = now + Random.nextLong(30L, maxDelay.coerceAtLeast(31).toLong()) * 1_000L
             emitWord(entry, "signature magnétique GhostTube · code $signature · index $index", signature)
         }
     }
@@ -1367,7 +1367,7 @@ class MainActivity : Activity(), SensorEventListener {
         val rotated = signature.substring(3) + signature.substring(0, 3)
         val gate = rotated.take(4).toIntOrNull() ?: return
         val sensitivityValue = sensitivity.coerceIn(0f, 1f)
-        val tolerance = (sensitivityValue * 30f).toInt() + 1
+        val tolerance = (sensitivityValue * 8f).toInt() + 1
         if (gate > tolerance && gate < 10_000 - tolerance) return
 
         val indexWidth = kotlin.math.log10(pool.size.toDouble()).toInt()
@@ -1381,8 +1381,8 @@ class MainActivity : Activity(), SensorEventListener {
         lastMotionSignatureAt = now
         shuffledWordIndexes.shuffle()
         // Délai relevé dans le chemin accéléromètre/gyroscope de GhostTube 6.2.5.
-        val maxDelay = (((1f - sensitivityValue) * 45f) + 11f).toInt()
-        nextWordAt = now + Random.nextLong(10L, maxDelay.coerceAtLeast(11).toLong()) * 1_000L
+        val maxDelay = (((1f - sensitivityValue) * 90f) + 45f).toInt()
+        nextWordAt = now + Random.nextLong(30L, maxDelay.coerceAtLeast(31).toLong()) * 1_000L
         emitWord(
             entry,
             "signature numérique inertielle · capteur $sensorType · code $signature · filtre $gate · index $index",
