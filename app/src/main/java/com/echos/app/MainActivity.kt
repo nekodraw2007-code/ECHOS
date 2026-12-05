@@ -1286,7 +1286,6 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     @Synchronized
-    @Synchronized
     private fun processMagneticSignature(x: Double, y: Double, z: Double, magnitude: Double) {
         if (!magnitude.isFinite() || !x.isFinite() || !y.isFinite() || !z.isFinite()) return
 
