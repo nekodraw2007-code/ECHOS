@@ -3,7 +3,7 @@ name: Build ECHOS APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/neural-tts-integration, feature/ghosttube-style-signature-engine, feature/ghosttube-style-sensor-engine, fix/magnetic-trigger-stability]
+    branches: [main, feature/neural-tts-integration, feature/ghosttube-style-signature-engine, feature/ghosttube-style-sensor-engine, fix/magnetic-trigger-stability, fix/sensor-trigger-strictness]
 
 permissions:
   contents: read
