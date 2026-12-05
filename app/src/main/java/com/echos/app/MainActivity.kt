@@ -980,7 +980,8 @@ class MainActivity : Activity(), SensorEventListener {
                 val norm = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 accelerationMagnitude = norm.toFloat()
                 if (calibrating && magnetic == null && magneticUncalibrated == null) collectCalibration(accelerationMagnitude)
-                else if (sessionActive && norm >= 0.025) processMotionSignature(v[0].toDouble(), v[1].toDouble(), v[2].toDouble(), "accéléromètre linéaire")
+                // Le mouvement ordinaire ne déclenche plus de mot à lui seul.
+                // Il peut être utilisé pour le diagnostic, pas comme événement de dictionnaire.
             }
             Sensor.TYPE_ACCELEROMETER, 35 -> {
                 val preciseAcceleration = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
@@ -998,13 +999,13 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 val linearNorm = sqrt(linear[0]*linear[0] + linear[1]*linear[1] + linear[2]*linear[2])
                 if (calibrating && magnetic == null && magneticUncalibrated == null) collectCalibration(linearNorm.toFloat())
-                else if (sessionActive) processMotionSignature(linear[0], linear[1], linear[2], "accéléromètre")
+                // Une prise en main ou une légère secousse ne doit pas produire de mot.
             }
             Sensor.TYPE_GYROSCOPE, 15, 16 -> {
                 val preciseRotation = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 rotationMagnitude = preciseRotation.toFloat()
                 if (calibrating && magnetic == null && magneticUncalibrated == null) collectCalibration(rotationMagnitude)
-                else if (sessionActive) processMotionSignature(v[0].toDouble(), v[1].toDouble(), v[2].toDouble(), "gyroscope")
+                // Le gyroscope ne déclenche plus de mot indépendamment du champ magnétique.
             }
             Sensor.TYPE_PROXIMITY -> {
                 if (!sessionActive || v.isEmpty()) return
@@ -1012,7 +1013,8 @@ class MainActivity : Activity(), SensorEventListener {
                 val isNear = v[0].toDouble() < maxRange
                 val previous = lastProximityNear
                 lastProximityNear = isNear
-                if (previous != null && previous != isNear) processProximitySignature(v[0].toDouble(), maxRange, isNear)
+                // La proximité sert uniquement d'information de capteur : couvrir le téléphone
+                // avec la main ne doit jamais déclencher un mot.
             }
         }
     }
@@ -1223,81 +1225,67 @@ class MainActivity : Activity(), SensorEventListener {
     private fun processMagneticSignature(x: Double, y: Double, z: Double, magnitude: Double) {
         if (!magnitude.isFinite() || magnitude <= 0.0 || !x.isFinite() || !y.isFinite() || !z.isFinite()) return
         val now = System.currentTimeMillis()
-        val current = doubleArrayOf(x, y, z)
-        val referenceVector = magneticReferenceVector
-        if (!magneticReference.isFinite() || referenceVector == null) {
-            magneticReferenceVector = current
+        if (!magneticReference.isFinite()) {
             magneticReference = magnitude
+            magneticReferenceVector = doubleArrayOf(x, y, z)
             magneticCandidateSamples = 0
+            magneticCandidateSince = 0L
             return
         }
 
-        // Compare le vecteur complet pour mesurer les changements de champ dans
-        // les trois axes, tout en conservant la norme comme indicateur moins
-        // sensible aux rotations du téléphone.
-        val vectorDelta = sqrt(
-            (x - referenceVector[0]) * (x - referenceVector[0]) +
-            (y - referenceVector[1]) * (y - referenceVector[1]) +
-            (z - referenceVector[2]) * (z - referenceVector[2])
-        )
+        // La norme du champ est utilisée pour éviter qu'une simple rotation
+        // du téléphone (axes X/Y/Z qui changent) soit prise pour un événement.
         val magnitudeDelta = abs(magnitude - magneticReference)
-        val calibratedNoise = if (calibrated) noiseFloor.toDouble() * 3.0 else 0.0
-        val sensitivityCurve = sensitivity.toDouble().pow(1.65)
-        val threshold = maxOf(0.18, calibratedNoise, 1.45 - sensitivityCurve * 1.27)
         magneticDelta = magnitudeDelta.toFloat()
 
-        // Mise à jour très progressive de la référence en période calme; les
-        // petits changements ne s'accumulent pas en fausses alertes.
-        if (vectorDelta < threshold * 0.55 && magnitudeDelta < threshold * 0.55) {
-            for (i in 0..2) referenceVector[i] = referenceVector[i] * 0.985 + current[i] * 0.015
-            magneticReference = magneticReference * 0.985 + magnitude * 0.015
+        // Un petit mouvement de la main produit souvent des variations brèves.
+        // On impose un écart nettement supérieur au bruit, maintenu plusieurs
+        // centaines de millisecondes, avant de laisser le dictionnaire répondre.
+        val sensitivityCurve = sensitivity.toDouble().coerceIn(0.0, 1.0)
+        val threshold = maxOf(
+            1.20,
+            if (calibrated) noiseFloor.toDouble() * 8.0 else 0.0,
+            2.40 - sensitivityCurve * 1.20
+        )
+
+        if (magnitudeDelta < threshold) {
+            // La référence ne suit que lentement le champ ambiant en période calme.
+            magneticReference = magneticReference * 0.995 + magnitude * 0.005
+            magneticReferenceVector = doubleArrayOf(x, y, z)
             magneticCandidateSamples = 0
             magneticCandidateSince = 0L
             return
         }
 
-        val eventThreshold = maxOf(threshold, if (calibrated) noiseFloor.toDouble() * 2.0 else 0.0)
-        if (vectorDelta < eventThreshold && magnitudeDelta < eventThreshold) {
-            magneticCandidateSamples = 0
-            magneticCandidateSince = 0L
-            return
-        }
-
-        // Validation temporelle : plusieurs lectures consécutives doivent
-        // confirmer la variation avant qu'un mot soit émis.
         if (magneticCandidateSamples == 0) magneticCandidateSince = now
         magneticCandidateSamples++
-        val requiredSamples = if (sensitivity >= 0.92f) 2 else 3
-        val requiredDuration = if (sensitivity >= 0.92f) 35L else 70L
-        if (magneticCandidateSamples < requiredSamples || now - magneticCandidateSince < requiredDuration || now < nextWordAt) return
-        if (now - lastMagneticEventAt < 350L) return
+
+        // Environ 20 lectures/s pendant au moins 450 ms : un geste bref ne suffit plus.
+        val requiredSamples = 9
+        val requiredDuration = 450L
+        if (magneticCandidateSamples < requiredSamples ||
+            now - magneticCandidateSince < requiredDuration ||
+            now < nextWordAt ||
+            now - lastMagneticEventAt < 1800L
+        ) return
 
         val pool = activeWordPool()
         if (pool.isEmpty()) return
 
-        // Empreinte sensorielle reproductible et quantifiée : axes, norme,
-        // écart vectoriel et variation de norme. Ce n'est pas une preuve
-        // d'origine paranormale ni une reproduction du code propriétaire.
-        val signature = signatureDigits(
-            (x * 10.0).toLong().toDouble(),
-            (y * 10.0).toLong().toDouble(),
-            (z * 10.0).toLong().toDouble(),
-            (magnitude * 10.0).toLong().toDouble(),
-            (vectorDelta * 10.0).toLong().toDouble(),
-            (magnitudeDelta * 100.0).toLong().toDouble()
-        )
+        // La signature ne dépend plus de l'orientation brute du téléphone.
+        val signature = signatureDigits(magnitude, magnitudeDelta)
         val entry = selectSignatureEntry(pool, signature) ?: return
 
-        magneticReferenceVector = current
         magneticReference = magnitude
+        magneticReferenceVector = doubleArrayOf(x, y, z)
         magneticCandidateSamples = 0
         magneticCandidateSince = 0L
         lastMagneticEventAt = now
         lastMagneticSignature = signature
-        nextWordAt = now + cooldownForSignature(signature)
+        nextWordAt = now + maxOf(cooldownForSignature(signature), 3500L)
         emitWord(
             entry,
-            "empreinte magnétique · vecteur Δ %.2f µT · norme Δ %.2f µT".format(Locale.FRANCE, vectorDelta, magnitudeDelta),
+            "variation du champ magnétique · Δ %.2f µT · confirmée pendant 450 ms".format(Locale.FRANCE, magnitudeDelta),
             signature
         )
     }
