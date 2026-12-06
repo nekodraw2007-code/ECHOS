@@ -1367,19 +1367,24 @@ class MainActivity : Activity(), SensorEventListener {
         val tolerance = (sensitivityValue * 30f).toInt() + 1
 
         if (gate <= tolerance || gate >= 10_000 - tolerance) {
-            val indexWidth = kotlin.math.log10(pool.size.toDouble()).toInt()
-            if (indexWidth <= 0 || 5 + indexWidth > rotated.length) return
-            val index = rotated.substring(5, 5 + indexWidth).toIntOrNull() ?: return
-            val entry = orderedEntry(pool, index)
+            // Dans GhostTube, le verrou temporel est consommé dès qu'une
+            // signature passe le filtre, pas seulement si l'index donne un mot.
+            // Sans cela, un index vide laisse les capteurs libres de retenter
+            // à chaque callback et peut provoquer une rafale de déclenchements.
+            val maxDelaySeconds = (((1f - sensitivityValue) * 45f + 1f).toInt()) + 10
+            nextWordAt = now + Random.nextLong(10L, maxDelaySeconds.toLong()) * 1_000L
 
-            if (entry != null) {
-                val maxDelaySeconds = (((1f - sensitivityValue) * 45f + 1f).toInt()) + 10
-                nextWordAt = now + Random.nextLong(10L, maxDelaySeconds.toLong()) * 1_000L
-                emitWord(
-                    entry,
-                    "signature numérique inertielle GhostTube · capteur $sensorType · code $rotated · filtre $gate · index $index",
-                    rotated
-                )
+            val indexWidth = kotlin.math.log10(pool.size.toDouble()).toInt()
+            if (indexWidth > 0 && 5 + indexWidth <= rotated.length) {
+                val index = rotated.substring(5, 5 + indexWidth).toIntOrNull()
+                val entry = index?.let { orderedEntry(pool, it) }
+                if (entry != null) {
+                    emitWord(
+                        entry,
+                        "signature numérique inertielle GhostTube · capteur $sensorType · code $rotated · filtre $gate · index $index",
+                        rotated
+                    )
+                }
             }
 
             // GhostTube mélange son ordre de dictionnaire après chaque filtre
