@@ -1,6 +1,6 @@
 {
   "language": "fr",
-  "version": 5,
+  "version": 6,
   "entries": [
     {
       "category": "Réponses",
@@ -13990,6 +13990,416 @@
     {
       "category": "Objets du quotidien",
       "text": "TROUSSE DE SECOURS",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "INTERFÉRENCE RADIO",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SIGNAL FAIBLE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SIGNAL FORT",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "FRÉQUENCE INCONNUE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "RÉSONANCE ACOUSTIQUE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "ÉCHO LOINTAIN",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "ÉCHO PROCHE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "PARASITE ÉLECTRIQUE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "BROUILLAGE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "IMPULSION",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "ONDE COURTE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "ONDE LONGUE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "ONDE STATIONNAIRE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "BATTEMENT RÉGULIER",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "BATTEMENT IRRÉGULIER",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "VIBRATION SOURDE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "GRÉSILLEMENT",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SOUFFLE CONTINU",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SOUFFLE BREF",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SILENCE RADIO",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "TRANSMISSION",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "RÉCEPTION",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "ÉMETTEUR",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "RÉCEPTEUR",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "CANAL OUVERT",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "CANAL FERMÉ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "FRÉQUENCE PERDUE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SIGNAL INTERROMPU",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SIGNAL RÉPÉTÉ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SIGNAL CODÉ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "CODE INCOMPLET",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "MESSAGE BROUILLÉ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "MESSAGE DIFFÉRÉ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "VOIX LOINTAINE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "VOIX PROCHE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "VOIX MÉTALLIQUE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SON ÉTOUFFÉ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SON RÉPÉTITIF",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SON ISOLÉ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "RUMEUR",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "APPEL SANS RÉPONSE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "RÉPONSE INATTENDUE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "PRÉSENCE SILENCIEUSE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "PASSAGE INVISIBLE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "TRACE RÉCENTE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "TRACE ANCIENNE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "OBJET DÉPLACÉ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "PORTE ENTROUVERTE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "COULOIR VIDE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "ESCALIER SOMBRE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "FENÊTRE OUVERTE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "LUMIÈRE VACILLANTE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "OMBRE IMMOBILE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "OMBRE FUGITIVE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "AIR FROID",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "COURANT D'AIR",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "CHUTE DE TEMPÉRATURE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "ZONE CALME",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "ZONE BRUYANTE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "POINT DE CONTACT",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "LIEU ABANDONNÉ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "LIEU INCONNU",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SOUVENIR FLOU",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "SOUVENIR RÉCURRENT",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "NOM OUBLIÉ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "DATE INCONNUE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "HEURE EXACTE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "HEURE PERDUE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "APRÈS MINUIT",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "RESTE LÀ",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "RÉPONDS CLAIREMENT",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "RÉPÈTE TON NOM",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "DONNE UN SIGNE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "FAIS UN SIGNAL",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "UN SEUL MOT",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "PAS DE BRUIT",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "JE T'ÉCOUTE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "JE SUIS À L'ÉCOUTE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "JE T'AI ENTENDU",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "JE SUIS PARTI",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "JE CHERCHE LA SORTIE",
+      "weight": 1
+    },
+    {
+      "category": "Signaux et phénomènes",
+      "text": "CE LIEU EST FAMILIER",
       "weight": 1
     }
   ]
