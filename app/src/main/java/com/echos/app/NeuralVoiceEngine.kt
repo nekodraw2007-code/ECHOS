@@ -278,7 +278,8 @@ internal class NeuralVoiceEngine(private val context: Context) {
         speakerId: Int,
         speed: Float = 1.0f,
         style: Int = 4,
-        question: Boolean = false
+        question: Boolean = false,
+        whisper: Boolean = false
     ) {
         stopRequested.set(false)
         require(FrenchNeuralVoices.isInstalled(context, voice)) { "Le pack Supertonic français n'est pas installé." }
@@ -320,11 +321,21 @@ internal class NeuralVoiceEngine(private val context: Context) {
         }
         activeTrack = track
         try {
-            if (question) track.playbackRate = (audio.sampleRate * 1.02f).toInt()
+            if (whisper) track.setVolume(0.42f)
+            if (question && !whisper) track.playbackRate = (audio.sampleRate * 1.02f).toInt()
             val pcm = ShortArray(audio.samples.size)
             for (i in audio.samples.indices) {
-                // Keep the generated voice intact; only leave a little headroom.
-                val sample = (audio.samples[i] * 0.96f).coerceIn(-1.0f, 1.0f)
+                // Whisper profile: attenuate voiced energy and add a subtle,
+                // amplitude-shaped breath-noise layer. This is a local simulation,
+                // not GhostTube's proprietary server-generated whisper voice.
+                val raw = audio.samples[i]
+                val sample = if (whisper) {
+                    val envelope = kotlin.math.abs(raw).coerceIn(0f, 1f)
+                    val noise = (kotlin.random.Random.nextFloat() * 2f - 1f)
+                    (raw * 0.22f + noise * envelope * 0.055f).coerceIn(-1.0f, 1.0f)
+                } else {
+                    (raw * 0.96f).coerceIn(-1.0f, 1.0f)
+                }
                 pcm[i] = (sample * 32767.0f).toInt().toShort()
             }
 
