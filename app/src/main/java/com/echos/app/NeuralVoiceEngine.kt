@@ -322,7 +322,16 @@ internal class NeuralVoiceEngine(private val context: Context) {
         activeTrack = track
         try {
             if (whisper) track.setVolume(0.42f)
-            if (question && !whisper) track.playbackRate = (audio.sampleRate * 1.02f).toInt()
+            // Chaque signature sélectionne un profil dans Dynamic Voice :
+            // chuchoté, grave, aérien, ralenti/instable ou naturel.
+            val styleRate = when (style.coerceIn(0, 4)) {
+                0 -> 0.94f
+                1 -> 0.91f
+                2 -> 1.07f
+                3 -> 0.88f
+                else -> 1.0f
+            }
+            track.playbackRate = (audio.sampleRate * styleRate * if (question) 1.02f else 1.0f).toInt()
             val pcm = ShortArray(audio.samples.size)
             for (i in audio.samples.indices) {
                 // Whisper profile: attenuate voiced energy and add a subtle,
