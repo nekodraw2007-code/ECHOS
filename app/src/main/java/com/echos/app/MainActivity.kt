@@ -1033,21 +1033,21 @@ class MainActivity : Activity(), SensorEventListener {
 
             }
             Sensor.TYPE_ACCELEROMETER, 35 -> {
-                val preciseAcceleration = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
-                accelerationMagnitude = preciseAcceleration.toFloat()
-                // Aucune détection de secousse ou de variation de mouvement :
-                // GhostTube utilise la norme brute des trois axes, gravité comprise,
-                // puis applique son filtre numérique décimal.
-                val magnitude = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
+                // SensorEvent fournit des Float. GhostTube construit sa norme à partir
+                // des composantes capteur natives avant conversion pour sqrt :
+                // conserver l'arrondi Float évite de changer les décimales-signatures.
+                val magnitudeSquared = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+                val magnitude = sqrt(magnitudeSquared.toDouble())
                 accelerationMagnitude = magnitude.toFloat()
                 if (sessionActive) processInertialSignature(event.sensor.type, magnitude)
 
             }
             Sensor.TYPE_GYROSCOPE, 15, 16 -> {
                 // Gyroscope brut : aucune condition de secousse ou de seuil de mouvement.
-                val preciseRotation = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
-                rotationMagnitude = preciseRotation.toFloat()
-                if (sessionActive) processInertialSignature(event.sensor.type, preciseRotation)
+                // Même précision arithmétique Float que les valeurs SensorEvent Android.
+                val rotationSquared = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+                val rotationMagnitude = sqrt(rotationSquared.toDouble()).toFloat()
+                if (sessionActive) processInertialSignature(event.sensor.type, rotationMagnitude.toDouble())
 
             }
             Sensor.TYPE_PROXIMITY -> {
