@@ -1,3 +1,9 @@
+## Version 1.9.8
+- Reprise du moteur de signatures capteurs sur les règles décompilées de GhostTube 6.2.5 : magnitude brute, décimales, rotation, filtre et index mélangé.
+- Suppression des anciennes voies de déclenchement de proximité et de variations environnementales.
+- Aucun déclencheur de secousse ou seuil de mouvement ajouté ; l'accéléromètre brut et le gyroscope restent les entrées du mode sans magnétomètre.
+- Ajout de 82 entrées originales dans la catégorie « Signaux et phénomènes ». Le dictionnaire propriétaire GhostTube n'est pas copié.
+
 ## Version 1.9.0
 - Chaque entrée du dictionnaire (y compris les mots personnalisés) possède une signature numérique stable sur 6 chiffres.
 - Les mesures du magnétomètre ou les signatures inertielle accéléromètre/gyroscope sont comparées aux signatures des mots.
