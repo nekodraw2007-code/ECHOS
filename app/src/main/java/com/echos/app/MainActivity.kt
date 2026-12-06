@@ -129,6 +129,8 @@ class MainActivity : Activity(), SensorEventListener {
     private var nextWordAt = 0L
     private var shuffledWordIndexes = mutableListOf<Int>()
     private var currentMode = "MAGNÉTIQUE"
+    // Profils de capteurs inspirés des applications publiques ; leurs algorithmes internes ne sont pas publiés.
+    private var engineMode = "GHOSTTUBE"
 
     private lateinit var statusView: TextView
     private lateinit var fieldView: TextView
@@ -257,6 +259,7 @@ class MainActivity : Activity(), SensorEventListener {
         } else {
             sensitivity = p.getFloat("sensitivity", 0.5f).coerceIn(0f, 1f)
         }
+        engineMode = p.getString("engine_mode", "GHOSTTUBE") ?: "GHOSTTUBE"
         baseline = p.getFloat("baseline", 0f)
         noiseFloor = p.getFloat("noise_floor", 0.08f)
         calibrated = p.getBoolean("calibrated", false)
@@ -491,6 +494,12 @@ class MainActivity : Activity(), SensorEventListener {
         dictionaryCard.addView(categoriesButton, match())
         settingsPage.addView(dictionaryCard)
         settingsPage.addView(space(12))
+        val engineCard = card()
+        engineCard.addView(text("PROFIL DE CAPTEURS", 10, accent, true))
+        engineCard.addView(text("Choisis les familles de capteurs utilisées. Les profils Necrometer et Spirit Talker sont des adaptations inspirées de leur fonctionnement décrit publiquement, pas des copies de leurs algorithmes propriétaires.", 11, muted))
+        engineCard.addView(button("MOTEUR : " + engineMode.replace("_", " ")) { chooseEngine() }, match())
+        settingsPage.addView(engineCard)
+        settingsPage.addView(space(12))
         val sensorsCard = card()
         sensorsCard.addView(text("CAPTEURS ET CALIBRATION", 10, accent, true))
         sensorsCard.addView(button("CALIBRER LE CAPTEUR MAGNÉTIQUE") { startCalibration() }, match())
@@ -556,6 +565,32 @@ class MainActivity : Activity(), SensorEventListener {
         refreshHistory()
         refreshCustomWords()
         refreshSensorStatus()
+    }
+
+    private fun chooseEngine() {
+        val labels = arrayOf(
+            "GhostTube · magnétomètre + accéléromètre + gyroscope",
+            "Necrometer · magnétomètre uniquement",
+            "Spirit Talker · capteurs multiples"
+        )
+        val values = arrayOf("GHOSTTUBE", "NECROMETER", "SPIRIT_TALKER")
+        val selected = values.indexOf(engineMode).coerceAtLeast(0)
+        AlertDialog.Builder(this).setTitle("Profil de capteurs")
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                engineMode = values[which]
+                getSharedPreferences("echos_preferences", MODE_PRIVATE).edit().putString("engine_mode", engineMode).apply()
+                if (::sessionButton.isInitialized && sessionActive) {
+                    sessionActive = false
+                    stopGhostTubeSensorListeners()
+                    sessionButton.text = "DÉMARRER LA SESSION"
+                    addHistory("Moteur changé · $engineMode")
+                }
+                refreshSensorStatus()
+                dialog.dismiss()
+                toast("Profil sélectionné : " + engineMode.replace("_", " "))
+                // Met à jour le bouton du profil dans les paramètres au prochain affichage.
+                recreate()
+            }.setNegativeButton("Annuler", null).show()
     }
 
     private fun updateSensitivityLabel() {
@@ -915,16 +950,24 @@ class MainActivity : Activity(), SensorEventListener {
         sensorLabel.append("\nTempérature ambiante : " + if (ambientTemperatureSensor != null) "disponible" else "absent")
         sensorLabel.append("\nAccéléromètre : " + if (accelerometer != null || accelerometerUncalibrated != null) "disponible (signature filtrée)" else "absent")
         sensorLabel.append("\nGyroscope : " + if (gyroscope != null || gyroscopeUncalibrated != null) "disponible (signature filtrée)" else "absent")
-        currentMode = when {
-            hasMag -> "MAGNÉTIQUE"
-            hasFallback -> "SIGNATURES GHOSTTUBE · MAGNÉTIQUE + INERTIELLE"
-            else -> "INDISPONIBLE"
+        currentMode = when (engineMode) {
+            "NECROMETER" -> if (hasMag) "PROFIL NÉCROMETER · MAGNÉTIQUE" else "NÉCESSITE UN MAGNÉTOMÈTRE"
+            "SPIRIT_TALKER" -> if (hasMag || hasFallback) "PROFIL SPIRIT TALKER · MULTI-CAPTEURS" else "INDISPONIBLE"
+            else -> when {
+                hasMag -> "MAGNÉTIQUE"
+                hasFallback -> "SIGNATURES GHOSTTUBE · MAGNÉTIQUE + INERTIELLE"
+                else -> "INDISPONIBLE"
+            }
         }
-        statusView.text = when {
-            hasMag && calibrated -> "Magnétomètre prêt · calibration enregistrée"
-            hasMag -> "Magnétomètre prêt · calibration facultative"
-            hasFallback -> "Capteurs prêts · signatures numériques magnétique, accéléromètre et gyroscope"
-            else -> "Aucun capteur environnemental compatible"
+        statusView.text = when (engineMode) {
+            "NECROMETER" -> if (hasMag) "Profil magnétique prêt · calibration facultative" else "Ce profil nécessite un magnétomètre"
+            "SPIRIT_TALKER" -> if (hasMag || hasFallback) "Profil multi-capteurs prêt" else "Aucun capteur compatible"
+            else -> when {
+                hasMag && calibrated -> "Magnétomètre prêt · calibration enregistrée"
+                hasMag -> "Magnétomètre prêt · calibration facultative"
+                hasFallback -> "Capteurs prêts · signatures numériques magnétique, accéléromètre et gyroscope"
+                else -> "Aucun capteur environnemental compatible"
+            }
         }
         statusView.setTextColor(if (hasMag || hasFallback) orange else red)
         fieldView.text = if (hasMag) "%.1f µT".format(Locale.FRANCE, magneticMagnitude) else "MODE ALTERNATIF"
@@ -949,7 +992,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
 
         val accelSensor = accelerometer ?: accelerometerUncalibrated
-        if (accelSensor != null) {
+        if (engineMode != "NECROMETER" && accelSensor != null) {
             accelerometerThread = HandlerThread("AccelerometerThread").apply { start() }
             if (sensors.registerListener(this, accelSensor, 2, Handler(accelerometerThread!!.looper))) {
                 registeredSensorTypes.add(accelSensor.type)
@@ -960,7 +1003,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
 
         val gyroSensor = gyroscope ?: gyroscopeUncalibrated
-        if (gyroSensor != null) {
+        if (engineMode != "NECROMETER" && gyroSensor != null) {
             gyroscopeThread = HandlerThread("GyroscopeThread").apply { start() }
             if (sensors.registerListener(this, gyroSensor, 2, Handler(gyroscopeThread!!.looper))) {
                 registeredSensorTypes.add(gyroSensor.type)
@@ -1039,7 +1082,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val magnitudeSquared = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
                 val magnitude = sqrt(magnitudeSquared.toDouble())
                 accelerationMagnitude = magnitude.toFloat()
-                if (sessionActive) processInertialSignature(event.sensor.type, magnitude)
+                if (sessionActive && engineMode != "NECROMETER") processInertialSignature(event.sensor.type, magnitude)
 
             }
             Sensor.TYPE_GYROSCOPE, 15, 16 -> {
@@ -1047,7 +1090,7 @@ class MainActivity : Activity(), SensorEventListener {
                 // Même précision arithmétique Float que les valeurs SensorEvent Android.
                 val rotationSquared = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
                 val rotationMagnitude = sqrt(rotationSquared.toDouble()).toFloat()
-                if (sessionActive) processInertialSignature(event.sensor.type, rotationMagnitude.toDouble())
+                if (sessionActive && engineMode != "NECROMETER") processInertialSignature(event.sensor.type, rotationMagnitude.toDouble())
 
             }
             Sensor.TYPE_PROXIMITY -> {
@@ -1151,8 +1194,8 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         val hasMagnetometer = magnetic != null || magneticUncalibrated != null
-        val hasEnvironmentalFallback = accelerometer != null || accelerometerUncalibrated != null || gyroscope != null || gyroscopeUncalibrated != null
-        if (!hasMagnetometer && !hasEnvironmentalFallback) {
+        val hasEnvironmentalFallback = engineMode != "NECROMETER" && (accelerometer != null || accelerometerUncalibrated != null || gyroscope != null || gyroscopeUncalibrated != null)
+        if ((engineMode == "NECROMETER" && !hasMagnetometer) || (!hasMagnetometer && !hasEnvironmentalFallback)) {
             toast("Aucun magnétomètre, accéléromètre ou gyroscope compatible n'est disponible.")
             return
         }
@@ -1262,7 +1305,7 @@ class MainActivity : Activity(), SensorEventListener {
         val maxDelaySeconds = ((1f - sensitivityValue) * 120f + 70f).toInt()
         nextWordAt = now + Random.nextLong(10L, maxDelaySeconds.toLong()) * 1_000L
         if (entry != null) {
-            emitWord(entry, "signature magnétique GhostTube · code $digits · index $index", digits)
+            emitWord(entry, "signature magnétique $engineMode · code $digits · index $index", digits)
         }
     }
 
@@ -1309,7 +1352,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if (entry != null) {
                     emitWord(
                         entry,
-                        "signature numérique inertielle GhostTube · capteur $sensorType · code $rotated · filtre $gate · index $index",
+                        "signature numérique inertielle $engineMode · capteur $sensorType · code $rotated · filtre $gate · index $index",
                         rotated
                     )
                     val maxDelaySeconds = (((1f - sensitivityValue) * 45f + 1f).toInt()) + 10
