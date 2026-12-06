@@ -100,6 +100,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var neuralVoiceEngine: NeuralVoiceEngine? = null
     private var neuralSpeechThread: Thread? = null
     private var dynamicVoicesEnabled = true
+    private var whisperVoiceEnabled = false
     private var dynamicVoices: List<Voice> = emptyList()
     private var defaultFrenchVoice: Voice? = null
     private lateinit var voiceInfoView: TextView
@@ -267,6 +268,7 @@ class MainActivity : Activity(), SensorEventListener {
             doubleArrayOf(northX, northY, northZ)
         } else null
         dynamicVoicesEnabled = p.getBoolean("dynamic_voices_enabled", true)
+        whisperVoiceEnabled = p.getBoolean("whisper_voice_enabled", false)
         val cats = p.getString("active_categories", "")!!.split("\n").filter { it.isNotBlank() }
         val categoryAliases = mapOf("Personnes" to "Personnes et identité", "Sensations" to "Sensations et corps")
         if (cats.isEmpty()) activeCategories.addAll(baseEntries.map { it.category }.distinct())
@@ -518,6 +520,22 @@ class MainActivity : Activity(), SensorEventListener {
             }
         }, match())
         settingsPage.addView(voiceCard)
+        voiceCard.addView(Switch(this).apply {
+            text = "Chuchotement (mode forcé)"
+            setTextColor(white)
+            isChecked = whisperVoiceEnabled
+            setOnCheckedChangeListener { _, enabled ->
+                whisperVoiceEnabled = enabled
+                getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
+                    .putBoolean("whisper_voice_enabled", enabled)
+                    .putLong("preferences_updated_at", System.currentTimeMillis()).apply()
+                neuralVoiceEngine?.stop()
+                speechEngine?.stop()
+                syncPreferencesToCloud()
+                toast(if (enabled) "Mode chuchotement activé" else "Voix dynamiques restaurées")
+            }
+        }, match())
+        voiceCard.addView(text("ECHOS propose les modes normal, dynamique et chuchotement simulé. Les voix inquiétantes originales de GhostTube sont générées par son service propriétaire et ne sont pas intégrables directement.", 10, muted))
         settingsPage.addView(space(12))
         val accountCard = card()
         accountCard.addView(text("COMPTE ET SYNCHRONISATION", 10, accent, true))
@@ -846,7 +864,7 @@ class MainActivity : Activity(), SensorEventListener {
             neuralSpeechThread?.interrupt()
             neuralSpeechThread = Thread {
                 try {
-                    neural.speak(prepareFrenchSpeech(rawText), voice, voice.speakerId, rate, style, question)
+                    neural.speak(prepareFrenchSpeech(rawText), voice, voice.speakerId, rate, style, question, whisperVoiceEnabled)
                 } catch (e: Exception) {
                     Log.e("ECHOS_NEURAL", "Synthèse neuronale impossible", e)
                     // The previous Android TTS path remains a safe fallback if model/runtime fails.
@@ -906,8 +924,8 @@ class MainActivity : Activity(), SensorEventListener {
                 engine.setPitch(if (question) 1.04f else 1.0f)
                 engine.setSpeechRate(if (question) 0.88f else 0.92f)
             }
-            // Android n'offre pas un vrai whisper universel : on simule avec volume bas.
-            val whisper = dynamicVoicesEnabled && styleSeed % 5 == 0
+            // Le mode explicite force le profil chuchotement ; Android TTS le simule par un niveau réduit.
+            val whisper = whisperVoiceEnabled || (dynamicVoicesEnabled && styleSeed % 5 == 0)
             val params = Bundle().apply { putFloat("volume", if (whisper) 0.30f else 1.0f) }
             engine.speak(spokenText, TextToSpeech.QUEUE_FLUSH, params, "echos-${System.nanoTime()}")
         } catch (e: Exception) {
