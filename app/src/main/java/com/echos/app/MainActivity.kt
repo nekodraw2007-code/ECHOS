@@ -1367,13 +1367,10 @@ class MainActivity : Activity(), SensorEventListener {
         val tolerance = (sensitivityValue * 30f).toInt() + 1
 
         if (gate <= tolerance || gate >= 10_000 - tolerance) {
-            // Dans GhostTube, le verrou temporel est consommé dès qu'une
-            // signature passe le filtre, pas seulement si l'index donne un mot.
-            // Sans cela, un index vide laisse les capteurs libres de retenter
-            // à chaque callback et peut provoquer une rafale de déclenchements.
-            val maxDelaySeconds = (((1f - sensitivityValue) * 45f + 1f).toInt()) + 10
-            nextWordAt = now + Random.nextLong(10L, maxDelaySeconds.toLong()) * 1_000L
-
+            // Reproduction fidèle de gv0.d() : l'index est lu dans la liste
+            // mélangée, puis le délai D n'est avancé QUE si ep1.b(index)
+            // retourne effectivement un mot. Un filtre accepté avec index
+            // invalide ne bloque donc pas les mesures suivantes.
             val indexWidth = kotlin.math.log10(pool.size.toDouble()).toInt()
             if (indexWidth > 0 && 5 + indexWidth <= rotated.length) {
                 val index = rotated.substring(5, 5 + indexWidth).toIntOrNull()
@@ -1384,11 +1381,13 @@ class MainActivity : Activity(), SensorEventListener {
                         "signature numérique inertielle GhostTube · capteur $sensorType · code $rotated · filtre $gate · index $index",
                         rotated
                     )
+                    val maxDelaySeconds = (((1f - sensitivityValue) * 45f + 1f).toInt()) + 10
+                    nextWordAt = now + Random.nextLong(10L, maxDelaySeconds.toLong()) * 1_000L
                 }
             }
 
-            // GhostTube mélange son ordre de dictionnaire après chaque filtre
-            // inertiel accepté, même si l'index ne correspond à aucune entrée.
+            // GhostTube mélange la liste après chaque filtre accepté,
+            // y compris lorsque l'index ne renvoie aucun mot.
             shuffledWordIndexes.shuffle()
         }
     }
