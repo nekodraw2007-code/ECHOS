@@ -1047,24 +1047,16 @@ class MainActivity : Activity(), SensorEventListener {
             Sensor.TYPE_ACCELEROMETER, 35 -> {
                 val preciseAcceleration = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 accelerationMagnitude = preciseAcceleration.toFloat()
-                // Retire la gravité avant le déclenchement : on mesure le mouvement
-                // réel plutôt que la valeur constante d'environ 9,8 m/s².
-                val alpha = 0.88f
-                if (!gravityInitialized) {
-                    for (i in 0..2) gravityVector[i] = v[i]
-                    gravityInitialized = true
-                }
-                val linear = DoubleArray(3) { i ->
-                    gravityVector[i] += alpha * (v[i] - gravityVector[i])
-                    (v[i] - gravityVector[i]).toDouble()
-                }
-                val linearNorm = sqrt(linear[0]*linear[0] + linear[1]*linear[1] + linear[2]*linear[2])
+                // Aucune détection de secousse ou de variation de mouvement :
+                // GhostTube utilise la norme brute des trois axes, gravité comprise,
+                // puis applique son filtre numérique décimal.
                 val magnitude = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 accelerationMagnitude = magnitude.toFloat()
                 if (sessionActive) processInertialSignature(event.sensor.type, magnitude)
 
             }
             Sensor.TYPE_GYROSCOPE, 15, 16 -> {
+                // Gyroscope brut : aucune condition de secousse ou de seuil de mouvement.
                 val preciseRotation = sqrt(v[0].toDouble()*v[0] + v[1].toDouble()*v[1] + v[2].toDouble()*v[2])
                 rotationMagnitude = preciseRotation.toFloat()
                 if (sessionActive) processInertialSignature(event.sensor.type, preciseRotation)
@@ -1242,49 +1234,6 @@ class MainActivity : Activity(), SensorEventListener {
         return signature.toString().padStart(6, '0')
     }
 
-    // Chaque mot reçoit une signature numérique stable calculée depuis son
-    // identifiant textuel. Le même mot conserve donc la même signature entre
-    // les sessions, les mises à jour et les appareils, sans table aléatoire.
-    // GhostTube décrit publiquement ce principe de correspondance mot/signature,
-    // mais ne publie ni ses valeurs ni son algorithme propriétaire.
-    private fun stableNumericSignature(value: String): Long {
-        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
-        val number = java.math.BigInteger(1, digest.copyOfRange(0, 8))
-        return number.mod(java.math.BigInteger.valueOf(1_000_000L)).toLong()
-    }
-
-    private val wordSignatureCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
-
-    private fun wordNumericSignature(entry: WordEntry): Long {
-        // La signature appartient au mot lui-même, pas à sa catégorie :
-        // déplacer un mot d'un thème à l'autre ne change donc pas son identité.
-        val normalized = entry.text.trim().lowercase(Locale.ROOT)
-        return wordSignatureCache.computeIfAbsent(normalized) { stableNumericSignature(it) }
-    }
-
-    // Le capteur et chaque entrée du dictionnaire occupent le même espace
-    // numérique [0, 1 000 000). La correspondance est faite par distance
-    // circulaire. Les poids ne servent qu'à départager les distances égales :
-    // ils ne déplacent pas artificiellement un mot loin de sa signature.
-    private fun selectSignatureEntry(pool: List<WordEntry>, signature: String): WordEntry? {
-        if (pool.isEmpty() || signature.isBlank()) return null
-        val signatureSpace = 1_000_000L
-        val sensorValue = signature.toLongOrNull()?.let { Math.floorMod(it, signatureSpace) }
-            ?: stableNumericSignature(signature)
-        return pool.minWithOrNull(
-            compareBy<WordEntry> { entry ->
-                val wordValue = wordNumericSignature(entry)
-                val directDistance = abs(sensorValue - wordValue)
-                minOf(directDistance, signatureSpace - directDistance)
-            }.thenByDescending { it.weight }
-        )
-    }
-
-    private fun cooldownForSignature(signature: String): Long {
-        val tail = signature.takeLast(2).toIntOrNull() ?: 0
-        return (12L + tail % 24L) * 1_000L
-    }
-
     @Synchronized
     private fun processMagneticSignature(x: Double, y: Double, z: Double, magnitude: Double) {
         if (!magnitude.isFinite() || !x.isFinite() || !y.isFinite() || !z.isFinite()) return
@@ -1327,12 +1276,6 @@ class MainActivity : Activity(), SensorEventListener {
         if (entry != null) {
             emitWord(entry, "signature magnétique GhostTube · code $digits · index $index", digits)
         }
-    }
-
-    private fun numericSignatureDistance(a: Long, b: Long): Long {
-        val space = 1_000_000L
-        val direct = abs(Math.floorMod(a, space) - Math.floorMod(b, space))
-        return minOf(direct, space - direct)
     }
 
     private fun decimalSignatureDigits(value: Double): String? {
@@ -1390,73 +1333,6 @@ class MainActivity : Activity(), SensorEventListener {
             // y compris lorsque l'index ne renvoie aucun mot.
             shuffledWordIndexes.shuffle()
         }
-    }
-
-    @Synchronized
-    private fun processProximitySignature(distance: Double, maxRange: Double, isNear: Boolean) {
-        val now = System.currentTimeMillis()
-        if (now < nextWordAt || maxRange <= 0.0) return
-        val pool = activeWordPool()
-        if (pool.isEmpty()) return
-        val signature = signatureDigits(distance, maxRange, if (isNear) 1.0 else 0.0)
-        val entry = selectSignatureEntry(pool, signature) ?: return
-        nextWordAt = now + cooldownForSignature(signature)
-        emitWord(entry, if (isNear) "signature de proximité · proche" else "signature de proximité · éloigné", signature)
-    }
-
-    @Synchronized
-    private fun processEnvironmentalFallback(
-        sensorType: Int,
-        value: Double,
-        secondary: Double,
-        tertiary: Double,
-        label: String
-    ) {
-        if (!sessionActive || magnetic != null || magneticUncalibrated != null || !value.isFinite()) return
-        val previous = fallbackLastValues.put(sensorType, value)
-        if (previous == null || !previous.isFinite()) return
-
-        val delta = abs(value - previous)
-        val sensitivityValue = sensitivity.coerceIn(0f, 1f)
-        val scale = 1f - sensitivityValue * 0.8f
-        val threshold = when (sensorType) {
-            Sensor.TYPE_LIGHT, Sensor.TYPE_PROXIMITY -> return
-            Sensor.TYPE_PRESSURE -> 0.08 * scale
-            Sensor.TYPE_RELATIVE_HUMIDITY -> 0.8 * scale
-            Sensor.TYPE_AMBIENT_TEMPERATURE -> 0.2 * scale
-            else -> return
-        }
-        if (delta < threshold) return
-
-        val now = System.currentTimeMillis()
-        if (now < nextWordAt) return
-        val pool = activeWordPool()
-        if (pool.isEmpty()) return
-
-        val signature = signatureDigits(
-            sensorType.toDouble(),
-            previous,
-            value,
-            delta,
-            secondary,
-            tertiary
-        )
-        val entry = selectSignatureEntry(pool, signature) ?: return
-        val maxCooldownSeconds = (20f + (1f - sensitivityValue) * 40f).toLong()
-        val cooldownSeconds = Random.nextLong(6L, maxCooldownSeconds.coerceAtLeast(7L))
-        nextWordAt = now + cooldownSeconds * 1_000L
-        emitWord(
-            entry,
-            "signature environnementale · $label · variation %.3f".format(Locale.FRANCE, delta),
-            signature
-        )
-    }
-
-    private fun isMotionStable(source: String, magnitude: Double, now: Long): Boolean {
-        // Conservée pour compatibilité avec les appels existants :
-        // le déclenchement est désormais événementiel, jamais basé sur
-        // une période de stabilité du téléphone.
-        return true
     }
 
     private fun ensureSensorOrder(size: Int) {
