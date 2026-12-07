@@ -40,6 +40,8 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import java.io.ByteArrayInputStream
+import java.util.zip.GZIPInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -107,6 +109,7 @@ class MainActivity : Activity(), SensorEventListener {
     private val motionStableSince = mutableMapOf<String, Long>()
 
     private val baseEntries = mutableListOf<WordEntry>()
+    private val ghostTubeEntries = mutableListOf<WordEntry>()
     private val customEntries = mutableListOf<WordEntry>()
     private val customCategories = mutableSetOf<String>()
     private val activeCategories = mutableSetOf<String>()
@@ -131,6 +134,8 @@ class MainActivity : Activity(), SensorEventListener {
     private var currentMode = "MAGNÉTIQUE"
     // Profils de capteurs inspirés des applications publiques ; leurs algorithmes internes ne sont pas publiés.
     private var engineMode = "GHOSTTUBE"
+    // Le pool GhostTube reste isolé pour ne pas décaler ses index avec les mots ECHOS.
+    private var dictionaryMode = "GHOSTTUBE"
 
     private lateinit var statusView: TextView
     private lateinit var fieldView: TextView
@@ -200,6 +205,31 @@ class MainActivity : Activity(), SensorEventListener {
         }
         // Ajout non destructif : le thème grec est disponible dans toutes les installations.
         baseEntries.addAll(greekMythologyEntries())
+        loadGhostTubeDictionary()
+    }
+
+    private fun loadGhostTubeDictionary() {
+        try {
+            val encoded = assets.open("ghosttube_free_fr.json.gz.b64").bufferedReader().use { it.readText().trim() }
+            val compressed = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+            val decoded = GZIPInputStream(ByteArrayInputStream(compressed)).bufferedReader().use { it.readText() }
+            val entries = JSONObject(decoded).getJSONArray("entries")
+            for (i in 0 until entries.length()) {
+                val item = entries.getJSONObject(i)
+                val entry = WordEntry(
+                    item.getString("category"),
+                    item.getString("text"),
+                    item.optInt("weight", 1)
+                )
+                ghostTubeEntries.add(entry)
+            }
+            // Les mots GhostTube sont ajoutés au dictionnaire visible, sans effacer
+            // les mots ECHOS existants. Leur pool de signatures reste séparé.
+            baseEntries.addAll(0, ghostTubeEntries)
+            Log.i("ECHOS_DICTIONARY", "Dictionnaire français GhostTube chargé : ${ghostTubeEntries.size} entrées")
+        } catch (e: Exception) {
+            Log.e("ECHOS_DICTIONARY", "Impossible de charger le dictionnaire GhostTube", e)
+        }
     }
 
     private fun greekMythologyEntries(): List<WordEntry> {
@@ -260,6 +290,7 @@ class MainActivity : Activity(), SensorEventListener {
             sensitivity = p.getFloat("sensitivity", 0.5f).coerceIn(0f, 1f)
         }
         engineMode = p.getString("engine_mode", "GHOSTTUBE") ?: "GHOSTTUBE"
+        dictionaryMode = p.getString("dictionary_mode", "GHOSTTUBE") ?: "GHOSTTUBE"
         baseline = p.getFloat("baseline", 0f)
         noiseFloor = p.getFloat("noise_floor", 0.08f)
         calibrated = p.getBoolean("calibrated", false)
@@ -487,7 +518,9 @@ class MainActivity : Activity(), SensorEventListener {
         settingsPage.addView(heading("Paramètres", "Contrôle complet du dictionnaire et de l'application"))
         val dictionaryCard = card()
         dictionaryCard.addView(text("DICTIONNAIRE COMPLET", 10, accent, true))
-        dictionaryCard.addView(text("${baseEntries.size + customEntries.size} mots et expressions", 20, white, true))
+        dictionaryCard.addView(text("${baseEntries.size + customEntries.size} mots et expressions · dont ${ghostTubeEntries.size} entrées GhostTube FR", 15, white, true))
+        dictionaryCard.addView(text(if (dictionaryMode == "GHOSTTUBE") "Sélection actuelle : pool GhostTube séparé. Tes mots ECHOS sont conservés dans le dictionnaire complet." else "Sélection actuelle : pool complet GhostTube + ECHOS. Les index ne correspondent plus à GhostTube.", 11, muted))
+        dictionaryCard.addView(button(if (dictionaryMode == "GHOSTTUBE") "MODE ACTUEL : GHOSTTUBE · CHANGER" else "MODE ACTUEL : COMPLET ECHOS + GHOSTTUBE · CHANGER") { chooseDictionaryMode() }, match())
         dictionaryCard.addView(button("OUVRIR TOUT LE DICTIONNAIRE") { showDictionary() }, match())
         dictionaryCard.addView(button("GÉRER LES CATÉGORIES ACTIVES") { chooseCategories() }, match())
         categoriesButton = button("${activeCategories.size} catégories actives") { chooseCategories() }
@@ -565,6 +598,30 @@ class MainActivity : Activity(), SensorEventListener {
         refreshHistory()
         refreshCustomWords()
         refreshSensorStatus()
+    }
+
+    private fun chooseDictionaryMode() {
+        val labels = arrayOf(
+            "GhostTube 6.2.5 · dictionnaire français séparé (empreintes compatibles)",
+            "Complet · GhostTube + tous les mots ECHOS (index différents)"
+        )
+        val values = arrayOf("GHOSTTUBE", "ECHOS_PLUS")
+        val selected = values.indexOf(dictionaryMode).coerceAtLeast(0)
+        AlertDialog.Builder(this).setTitle("Dictionnaire utilisé par les signatures")
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                dictionaryMode = values[which]
+                getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
+                    .putString("dictionary_mode", dictionaryMode).apply()
+                if (sessionActive) {
+                    sessionActive = false
+                    stopGhostTubeSensorListeners()
+                    if (::sessionButton.isInitialized) sessionButton.text = "DÉMARRER LA SESSION"
+                    addHistory("Dictionnaire changé · $dictionaryMode")
+                }
+                dialog.dismiss()
+                toast(if (dictionaryMode == "GHOSTTUBE") "Pool GhostTube sélectionné" else "Dictionnaire complet sélectionné · index différents")
+                recreate()
+            }.setNegativeButton("Annuler", null).show()
     }
 
     private fun chooseEngine() {
@@ -1230,7 +1287,7 @@ class MainActivity : Activity(), SensorEventListener {
         motionSamples.clear()
         motionStableSince.clear()
         shuffledWordIndexes = (0 until activeWordPool().size).toMutableList()
-        shuffledWordIndexes.shuffle()
+        java.util.Collections.shuffle(shuffledWordIndexes)
         if (startGhostTubeSensorListeners() == 0) {
             sessionActive = false
             toast("Android n'a pas pu activer les capteurs détectés.")
@@ -1369,7 +1426,7 @@ class MainActivity : Activity(), SensorEventListener {
 
             // GhostTube mélange la liste après chaque filtre accepté,
             // y compris lorsque l'index ne renvoie aucun mot.
-            shuffledWordIndexes.shuffle()
+            java.util.Collections.shuffle(shuffledWordIndexes)
         }
     }
 
@@ -1404,7 +1461,10 @@ class MainActivity : Activity(), SensorEventListener {
         // GhostTube développe chaque entrée selon son multiplicateur de dictionnaire
         // avant de mélanger les index. Conserver les répétitions est indispensable :
         // elles modifient la taille du pool et la correspondance empreinte -> index.
-        return baseEntries.filter { it.text.isNotBlank() }.flatMap { entry ->
+        val source = if (dictionaryMode == "GHOSTTUBE") ghostTubeEntries else baseEntries
+        return source.filter { it.text.isNotBlank() }.flatMap { entry ->
+            List(entry.weight.coerceAtLeast(1)) { entry }
+        }.flatMap { entry ->
             List(entry.weight.coerceAtLeast(1)) { entry }
         }
     }
@@ -1851,6 +1911,7 @@ class MainActivity : Activity(), SensorEventListener {
                 settingsInitialSyncDone = true
                 applyingRemoteSync = true
                 sensitivity = (snapshot.getDouble("sensitivity")?.toFloat() ?: sensitivity).coerceIn(0f, 1f)
+                dictionaryMode = snapshot.getString("dictionaryMode") ?: dictionaryMode
                 baseline = snapshot.getDouble("baseline")?.toFloat() ?: baseline
                 noiseFloor = snapshot.getDouble("noiseFloor")?.toFloat() ?: noiseFloor
                 calibrated = snapshot.getBoolean("calibrated") ?: calibrated
@@ -1866,6 +1927,7 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
                     .putFloat("sensitivity", sensitivity)
+                    .putString("dictionary_mode", dictionaryMode)
                     .putFloat("baseline", baseline)
                     .putFloat("noise_floor", noiseFloor)
                     .putBoolean("calibrated", calibrated)
@@ -1979,6 +2041,7 @@ class MainActivity : Activity(), SensorEventListener {
             "dynamicVoicesEnabled" to dynamicVoicesEnabled,
             "neuralVoiceSelected" to getSharedPreferences("echos_preferences", MODE_PRIVATE).getString("neural_voice_selected", "supertonic_fr_0"),
             "activeCategories" to activeCategories.toList(),
+            "dictionaryMode" to dictionaryMode,
             "updatedAt" to getSharedPreferences("echos_preferences", MODE_PRIVATE).getLong("preferences_updated_at", System.currentTimeMillis())
         )
         db.collection("users").document(user.uid).collection("echos").document("settings")
@@ -2016,6 +2079,7 @@ class MainActivity : Activity(), SensorEventListener {
         val updatedAt = System.currentTimeMillis()
         getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
             .putFloat("sensitivity", sensitivity)
+            .putString("dictionary_mode", dictionaryMode)
             .putFloat("baseline", baseline)
             .putFloat("noise_floor", noiseFloor)
             .putBoolean("calibrated", calibrated)
