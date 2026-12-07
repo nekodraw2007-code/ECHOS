@@ -88,7 +88,7 @@ internal object PiperFrenchVoicePack {
                     val expected = 100L * 1024L * 1024L
                     while (entry != null) {
                         if (Thread.currentThread().isInterrupted) throw InterruptedException("Extraction interrompue")
-                        val name = entry.name.replace('\\\\', '/').trimStart('/')
+                        val name = entry.name.replace('\\', '/').trimStart('/')
                         if (name.split('/').any { it == ".." }) throw SecurityException("Chemin invalide dans l'archive.")
                         val output = File(temp, name)
                         val canonicalRoot = temp.canonicalPath + File.separator
