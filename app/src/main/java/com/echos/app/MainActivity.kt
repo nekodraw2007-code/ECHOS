@@ -194,7 +194,7 @@ class MainActivity : Activity(), SensorEventListener {
             val array = root.getJSONArray("entries")
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
-                baseEntries.add(WordEntry(item.getString("category"), item.getString("text"), item.optInt("weight", 1)))
+                baseEntries.add(WordEntry(item.getString("category"), item.getString("text").lowercase(Locale.ROOT), item.optInt("weight", 1)))
             }
         } catch (e: Exception) {
             baseEntries.clear()
@@ -204,7 +204,7 @@ class MainActivity : Activity(), SensorEventListener {
             ))
         }
         // Ajout non destructif : le thème grec est disponible dans toutes les installations.
-        baseEntries.addAll(greekMythologyEntries())
+        baseEntries.addAll(greekMythologyEntries().map { it.copy(text = it.text.lowercase(Locale.ROOT)) })
         loadGhostTubeDictionary()
     }
 
@@ -218,7 +218,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val item = entries.getJSONObject(i)
                 val entry = WordEntry(
                     item.getString("category"),
-                    item.getString("text"),
+                    item.getString("text").lowercase(Locale.ROOT),
                     item.optInt("weight", 1)
                 )
                 ghostTubeEntries.add(entry)
@@ -315,7 +315,7 @@ class MainActivity : Activity(), SensorEventListener {
             val arr = JSONArray(p.getString("custom_entries", "[]"))
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                customEntries.add(WordEntry(o.getString("category"), o.getString("text"), 1, true))
+                customEntries.add(WordEntry(o.getString("category"), o.getString("text").lowercase(Locale.ROOT), 1, true))
             }
         } catch (_: Exception) {}
         // One-time migration from ECHOS 1.0.x custom-word storage.
@@ -323,7 +323,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (legacyWords.isNotEmpty() && customEntries.isEmpty()) {
             customCategories.add("Personnalisés")
             activeCategories.add("Personnalisés")
-            legacyWords.forEach { customEntries.add(WordEntry("Personnalisés", it, 1, true)) }
+            legacyWords.forEach { customEntries.add(WordEntry("Personnalisés", it.lowercase(Locale.ROOT), 1, true)) }
             saveCustomDictionary()
         }
         // The expanded library introduces new categories; activate them on the first v2 dictionary launch.
@@ -1146,7 +1146,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if (sessionActive && engineMode != "NECROMETER") processInertialSignature(event.sensor.type, magnitude)
 
             }
-            Sensor.TYPE_GYROSCOPE, 15, 16 -> {
+            Sensor.TYPE_GYROSCOPE, 16 -> {
                 // Gyroscope brut : aucune condition de secousse ou de seuil de mouvement.
                 // Même précision arithmétique Float que les valeurs SensorEvent Android.
                 val gx = v[0].toDouble()
@@ -1344,18 +1344,20 @@ class MainActivity : Activity(), SensorEventListener {
         // gv0.d(): partie décimale, suppression des trois premiers chiffres,
         // répétition jusqu'à plus de 20 chiffres, puis lecture des 20 premiers.
         val digits = repeatDigits(decimal.drop(3), 21)?.take(20) ?: return
+        // GhostTube : width = digits de (tailleDuPool * 10000) - 1.
+        // Le nombre encodé est lu sur les premiers chiffres, puis le reste
+        // modulo 10000 sert de filtre de déclenchement (B = sensibilité).
         val indexWidth = (pool.size * 10_000).toString().length - 1
         if (indexWidth <= 0 || indexWidth > digits.length) return
 
-        var encoded = digits.take(indexWidth).toLongOrNull() ?: return
+        val encoded = digits.take(indexWidth).toLongOrNull() ?: return
         val remainder = encoded % 10_000L
         val tolerance = 10L + (sensitivityValue * 90f).toInt()
-        if (remainder > tolerance) return
+        if (remainder != 0L && remainder > tolerance) return
 
-        encoded -= remainder
-        val index = (encoded / 10_000L).toInt()
-        // ep1.b(index) utilise l'index tel quel dans sa liste (indexation zéro),
-        // mais la branche magnétique de GhostTube exclut explicitement l'index 0.
+        val index = ((encoded - remainder) / 10_000L).toInt()
+        // GhostTube exclut l'index zéro. L'index égal à size passe le filtre
+        // source, mais ep1.b(size) renvoie null : on conserve ce cas sans mot.
         if (index !in 1..pool.size) return
 
         val entry = orderedEntry(pool, index)
@@ -1469,15 +1471,15 @@ class MainActivity : Activity(), SensorEventListener {
     private fun emitWord(entry: WordEntry, reason: String, fingerprint: String) {
         runOnUiThread {
             if (::wordView.isInitialized) {
-                wordView.text = entry.text
+                wordView.text = entry.text.lowercase(Locale.ROOT)
                 wordView.setTextColor(white)
                 wordView.animate().cancel()
                 wordView.alpha = 0.35f
                 wordView.animate().alpha(1f).setDuration(260L).start()
             }
-            addHistory("Mot : ${entry.text} · ${entry.category} · $reason")
+            addHistory("Mot : ${entry.text.lowercase(Locale.ROOT)} · ${entry.category} · $reason")
             vibrate()
-            speakWithSensorVoice(entry.text, fingerprint)
+            speakWithSensorVoice(entry.text.lowercase(Locale.ROOT), fingerprint)
         }
     }
 
@@ -1538,7 +1540,7 @@ class MainActivity : Activity(), SensorEventListener {
                 (cat == cats[0] || it.category == cat) && (q.isEmpty() || it.text.lowercase(Locale.FRANCE).contains(q))
             }
             count.text = "${filtered.size} entrée(s) affichée(s)"
-            list.text = filtered.joinToString("\n") { "• ${it.text}   —   ${it.category}" }
+            list.text = filtered.joinToString("\n") { "• ${it.text.lowercase(Locale.ROOT)}   —   ${it.category}" }
         }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, countOld: Int, after: Int) {}
@@ -1611,7 +1613,7 @@ class MainActivity : Activity(), SensorEventListener {
         AlertDialog.Builder(this).setTitle("Modifier le mot").setView(input)
             .setNegativeButton("Annuler", null)
             .setPositiveButton("Enregistrer") { _, _ ->
-                val value = input.text.toString().trim().uppercase(Locale.FRANCE)
+                val value = input.text.toString().trim().lowercase(Locale.ROOT)
                 if (value.isNotBlank() && value.length <= 80) {
                     customEntries[index] = entry.copy(text = value)
                     saveCustomDictionary()
@@ -1662,7 +1664,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val value = input.text.toString().trim().uppercase(Locale.FRANCE)
                 val category = spinner.selectedItem?.toString() ?: return@setPositiveButton
                 if (value.isNotBlank() && value.length <= 80 && customEntries.none { it.text.equals(value, true) }) {
-                    customEntries.add(WordEntry(category, value, 1, true))
+                    customEntries.add(WordEntry(category, value.lowercase(Locale.ROOT), 1, true))
                     activeCategories.add(category)
                     saveCustomDictionary()
                     savePreferences()
@@ -1860,7 +1862,7 @@ class MainActivity : Activity(), SensorEventListener {
                 val item = raw as? Map<*, *> ?: return@mapNotNull null
                 val category = item["category"] as? String ?: return@mapNotNull null
                 val word = item["text"] as? String ?: return@mapNotNull null
-                WordEntry(category, word, 1, true)
+                WordEntry(category, word.lowercase(Locale.ROOT), 1, true)
             } ?: emptyList()
             val remoteCategories = (snapshot.get("categories") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
             applyingRemoteSync = true
@@ -2063,7 +2065,7 @@ class MainActivity : Activity(), SensorEventListener {
     private fun saveCustomDictionary() {
         val arr = JSONArray()
         customEntries.forEach {
-            arr.put(JSONObject().put("category", it.category).put("text", it.text))
+            arr.put(JSONObject().put("category", it.category).put("text", it.text.lowercase(Locale.ROOT)))
         }
         getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
             .putString("custom_entries", arr.toString())
