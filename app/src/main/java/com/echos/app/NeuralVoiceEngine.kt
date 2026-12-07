@@ -321,9 +321,11 @@ internal class NeuralVoiceEngine(private val context: Context) {
         }
         activeTrack = track
         try {
-            if (whisper) track.setVolume(0.42f)
-            // Chaque signature sélectionne un profil dans Dynamic Voice :
-            // chuchoté, grave, aérien, ralenti/instable ou naturel.
+            // Le chuchotement ne doit pas être une voix normale atténuée :
+            // on conserve l'enveloppe spectrale (formants) du TTS, mais on
+            // remplace les phases harmoniques par des phases aléatoires.
+            // Le résultat est une excitation apériodique de type souffle,
+            // caractéristique d'une voix réellement chuchotée.
             val styleRate = when (style.coerceIn(0, 4)) {
                 0 -> 0.94f
                 1 -> 0.91f
@@ -332,20 +334,12 @@ internal class NeuralVoiceEngine(private val context: Context) {
                 else -> 1.0f
             }
             track.playbackRate = (audio.sampleRate * styleRate * if (question) 1.02f else 1.0f).toInt()
-            val pcm = ShortArray(audio.samples.size)
-            for (i in audio.samples.indices) {
-                // Whisper profile: attenuate voiced energy and add a subtle,
-                // amplitude-shaped breath-noise layer. This is a local simulation,
-                // not GhostTube's proprietary server-generated whisper voice.
-                val raw = audio.samples[i]
-                val sample = if (whisper) {
-                    val envelope = kotlin.math.abs(raw).coerceIn(0f, 1f)
-                    val noise = (kotlin.random.Random.nextFloat() * 2f - 1f)
-                    (raw * 0.22f + noise * envelope * 0.055f).coerceIn(-1.0f, 1.0f)
-                } else {
-                    (raw * 0.96f).coerceIn(-1.0f, 1.0f)
-                }
-                pcm[i] = (sample * 32767.0f).toInt().toShort()
+            val rendered = if (whisper) spectralWhisper(audio.samples) else audio.samples
+            val pcm = ShortArray(rendered.size)
+            val peak = rendered.maxOfOrNull { kotlin.math.abs(it) }?.coerceAtLeast(0.0001f) ?: 1f
+            val gain = if (whisper) (0.82f / peak).coerceAtMost(1.8f) else 0.96f
+            for (i in rendered.indices) {
+                pcm[i] = (rendered[i] * gain * 32767f).coerceIn(-32767f, 32767f).toInt().toShort()
             }
 
             track.play()
@@ -395,6 +389,103 @@ internal class NeuralVoiceEngine(private val context: Context) {
                 try { track.pause(); track.flush() } catch (_: Exception) {}
             }
             track.release()
+        }
+    }
+
+
+    /**
+     * Resynthesizes TTS audio with randomized short-time spectral phase.
+     * Magnitudes (and therefore vowel/formant colour) are retained, while
+     * periodic vocal-fold harmonics become aperiodic turbulent airflow.
+     */
+    private fun spectralWhisper(input: FloatArray): FloatArray {
+        if (input.size < 256) return input
+        val n = 1024
+        val hop = 256
+        val half = n / 2
+        val output = FloatArray(input.size + n)
+        val weights = FloatArray(input.size + n)
+        val real = DoubleArray(n)
+        val imag = DoubleArray(n)
+        var start = -n / 2
+        val rng = kotlin.random.Random(System.nanoTime())
+        while (start < input.size) {
+            java.util.Arrays.fill(real, 0.0)
+            java.util.Arrays.fill(imag, 0.0)
+            for (i in 0 until n) {
+                val sourceIndex = start + i
+                val window = 0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * i / (n - 1))
+                if (sourceIndex in input.indices) real[i] = input[sourceIndex].toDouble() * window
+            }
+            fft(real, imag, false)
+            // Keep DC and Nyquist real. Randomize positive-frequency phases,
+            // then mirror them to preserve a real-valued waveform.
+            for (k in 1 until half) {
+                val magnitude = kotlin.math.hypot(real[k], imag[k])
+                val phase = rng.nextDouble() * 2.0 * Math.PI
+                real[k] = magnitude * kotlin.math.cos(phase)
+                imag[k] = magnitude * kotlin.math.sin(phase)
+                real[n - k] = real[k]
+                imag[n - k] = -imag[k]
+            }
+            fft(real, imag, true)
+            for (i in 0 until n) {
+                val target = start + i
+                if (target in output.indices) {
+                    val window = 0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * i / (n - 1))
+                    output[target] += (real[i] * window).toFloat()
+                    weights[target] += (window * window).toFloat()
+                }
+            }
+            start += hop
+        }
+        return FloatArray(input.size) { i ->
+            val idx = i + n / 2
+            if (weights[idx] > 1e-5f) output[idx] / weights[idx] else 0f
+        }
+    }
+
+    private fun fft(real: DoubleArray, imag: DoubleArray, inverse: Boolean) {
+        val n = real.size
+        var j = 0
+        for (i in 1 until n) {
+            var bit = n shr 1
+            while ((j and bit) != 0) { j = j xor bit; bit = bit shr 1 }
+            j = j xor bit
+            if (i < j) {
+                val tr = real[i]; real[i] = real[j]; real[j] = tr
+                val ti = imag[i]; imag[i] = imag[j]; imag[j] = ti
+            }
+        }
+        var len = 2
+        while (len <= n) {
+            val angle = 2.0 * Math.PI / len * if (inverse) 1.0 else -1.0
+            val wLenR = kotlin.math.cos(angle)
+            val wLenI = kotlin.math.sin(angle)
+            var base = 0
+            while (base < n) {
+                var wr = 1.0
+                var wi = 0.0
+                for (k in 0 until len / 2) {
+                    val uR = real[base + k]
+                    val uI = imag[base + k]
+                    val vR = real[base + k + len / 2] * wr - imag[base + k + len / 2] * wi
+                    val vI = real[base + k + len / 2] * wi + imag[base + k + len / 2] * wr
+                    real[base + k] = uR + vR
+                    imag[base + k] = uI + vI
+                    real[base + k + len / 2] = uR - vR
+                    imag[base + k + len / 2] = uI - vI
+                    val nextWr = wr * wLenR - wi * wLenI
+                    wi = wr * wLenI + wi * wLenR
+                    wr = nextWr
+                }
+                base += len
+            }
+            len = len shl 1
+        }
+        if (inverse) for (i in 0 until n) {
+            real[i] /= n.toDouble()
+            imag[i] /= n.toDouble()
         }
     }
 
