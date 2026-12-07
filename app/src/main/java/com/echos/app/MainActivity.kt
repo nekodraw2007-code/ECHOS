@@ -815,6 +815,11 @@ class MainActivity : Activity(), SensorEventListener {
                     toast("Moteur français phonétique activé.")
                     refreshNeuralVoiceStatus()
                 }
+                .setNeutralButton("Écouter un test") { _, _ ->
+                    getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
+                        .putString("neural_voice_selected", PiperFrenchVoicePack.ID).apply()
+                    speakWithPiperVoice("Écureuil. Accueil. Oignon. Fille. Aujourd'hui. S'il vous plaît.", "0123456789abcdef")
+                }
                 .setNegativeButton("Fermer", null)
                 .show()
             return
