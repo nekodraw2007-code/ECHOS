@@ -1079,8 +1079,13 @@ class MainActivity : Activity(), SensorEventListener {
                 // SensorEvent fournit des Float. GhostTube construit sa norme à partir
                 // des composantes capteur natives avant conversion pour sqrt :
                 // conserver l'arrondi Float évite de changer les décimales-signatures.
-                val magnitudeSquared = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
-                val magnitude = sqrt(magnitudeSquared.toDouble())
+                // GhostTube convertit chaque Float SensorEvent en Double AVANT
+                // les multiplications. Une norme calculée en Float change les décimales
+                // et donc l'empreinte numérique, même pour le même relevé matériel.
+                val ax = v[0].toDouble()
+                val ay = v[1].toDouble()
+                val az = v[2].toDouble()
+                val magnitude = sqrt(ax * ax + ay * ay + az * az)
                 accelerationMagnitude = magnitude.toFloat()
                 if (sessionActive && engineMode != "NECROMETER") processInertialSignature(event.sensor.type, magnitude)
 
@@ -1088,9 +1093,11 @@ class MainActivity : Activity(), SensorEventListener {
             Sensor.TYPE_GYROSCOPE, 15, 16 -> {
                 // Gyroscope brut : aucune condition de secousse ou de seuil de mouvement.
                 // Même précision arithmétique Float que les valeurs SensorEvent Android.
-                val rotationSquared = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
-                val rotationMagnitude = sqrt(rotationSquared.toDouble()).toFloat()
-                if (sessionActive && engineMode != "NECROMETER") processInertialSignature(event.sensor.type, rotationMagnitude.toDouble())
+                val gx = v[0].toDouble()
+                val gy = v[1].toDouble()
+                val gz = v[2].toDouble()
+                val rotationMagnitude = sqrt(gx * gx + gy * gy + gz * gz)
+                if (sessionActive && engineMode != "NECROMETER") processInertialSignature(event.sensor.type, rotationMagnitude)
 
             }
             Sensor.TYPE_PROXIMITY -> {
@@ -1394,7 +1401,12 @@ class MainActivity : Activity(), SensorEventListener {
         // les filtres d'interface ne reconstruisent pas ce tableau à chaque session.
         // Les entrées personnalisées restent disponibles dans leur écran dédié,
         // mais ne décalent jamais les index des signatures des capteurs.
-        return baseEntries.filter { it.text.isNotBlank() }
+        // GhostTube développe chaque entrée selon son multiplicateur de dictionnaire
+        // avant de mélanger les index. Conserver les répétitions est indispensable :
+        // elles modifient la taille du pool et la correspondance empreinte -> index.
+        return baseEntries.filter { it.text.isNotBlank() }.flatMap { entry ->
+            List(entry.weight.coerceAtLeast(1)) { entry }
+        }
     }
 
     private fun emitWord(entry: WordEntry, reason: String, fingerprint: String) {
