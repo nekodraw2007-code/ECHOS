@@ -817,7 +817,9 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 .setNeutralButton("Écouter un test") { _, _ ->
                     getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
-                        .putString("neural_voice_selected", PiperFrenchVoicePack.ID).apply()
+                        .putString("neural_voice_selected", PiperFrenchVoicePack.ID)
+                        .putLong("preferences_updated_at", System.currentTimeMillis()).apply()
+                    syncPreferencesToCloud()
                     speakWithPiperVoice("Écureuil. Accueil. Oignon. Fille. Aujourd'hui. S'il vous plaît.", "0123456789abcdef")
                 }
                 .setNegativeButton("Fermer", null)
