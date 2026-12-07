@@ -1077,7 +1077,10 @@ class MainActivity : Activity(), SensorEventListener {
             try {
                 val transform: ((FloatArray) -> FloatArray)? = if (whisper) {
                     val processor = neuralVoiceEngine ?: NeuralVoiceEngine(this).also { neuralVoiceEngine = it }
-                    { samples -> processor.spectralWhisper(samples) }
+                    val renderer: (FloatArray) -> FloatArray = { samples: FloatArray ->
+                        processor.spectralWhisper(samples)
+                    }
+                    renderer
                 } else null
                 piper.speak(textToSpeak, speed, pitch, whisper, transform)
             } catch (e: Exception) {
