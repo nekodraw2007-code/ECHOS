@@ -763,6 +763,21 @@ class MainActivity : Activity(), SensorEventListener {
             .replace(Regex("\\s+"), " ")
             .lowercase(Locale.FRANCE)
             .trim()
+
+        // Dictionnaire de prononciation : le texte affiché dans ECHOS reste
+        // inchangé, mais la forme envoyée au TTS peut être phonétiquement guidée.
+        // Les remplacements portent sur des mots entiers pour éviter de modifier
+        // accidentellement une partie d'un autre mot.
+        val pronunciationOverrides = mapOf(
+            "ethan" to "é-tanne"
+        )
+        pronunciationOverrides.forEach { (written, spoken) ->
+            text = text.replace(
+                Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(written) + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE),
+                spoken
+            )
+        }
+
         val questionCue = Regex("^(est ce|es tu|êtes vous|qui|quoi|que|où|quand|comment|pourquoi|combien|avez vous|as tu|peux tu|veux tu|sais tu|y a t il)\\b", RegexOption.IGNORE_CASE)
         if (questionCue.containsMatchIn(text) && !text.endsWith("?")) text = text.trimEnd('.', '!', '…') + " ?"
         text = text.replace(Regex("\\s+([?!.,])"), "$1")
