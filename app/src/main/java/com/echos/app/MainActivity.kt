@@ -1464,8 +1464,6 @@ class MainActivity : Activity(), SensorEventListener {
         val source = if (dictionaryMode == "GHOSTTUBE") ghostTubeEntries else baseEntries
         return source.filter { it.text.isNotBlank() }.flatMap { entry ->
             List(entry.weight.coerceAtLeast(1)) { entry }
-        }.flatMap { entry ->
-            List(entry.weight.coerceAtLeast(1)) { entry }
         }
     }
 
