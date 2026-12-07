@@ -610,8 +610,7 @@ class MainActivity : Activity(), SensorEventListener {
         AlertDialog.Builder(this).setTitle("Dictionnaire utilisé par les signatures")
             .setSingleChoiceItems(labels, selected) { dialog, which ->
                 dictionaryMode = values[which]
-                getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
-                    .putString("dictionary_mode", dictionaryMode).apply()
+                savePreferences()
                 if (sessionActive) {
                     sessionActive = false
                     stopGhostTubeSensorListeners()
