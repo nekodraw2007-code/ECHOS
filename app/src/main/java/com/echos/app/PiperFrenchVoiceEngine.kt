@@ -199,12 +199,18 @@ internal class PiperFrenchVoiceEngine(private val context: Context) {
             (rendered[it] * gain * 32767f).coerceIn(-32767f, 32767f).toInt().toShort()
         }
         val bytes = pcm.size * 2
+        val minBuffer = AudioTrack.getMinBufferSize(
+            audio.sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        require(minBuffer > 0) { "Taille de tampon audio Piper invalide : $minBuffer" }
         val track = AudioTrack(
             AudioManager.STREAM_MUSIC,
             audio.sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-            bytes.coerceAtLeast(4096),
+            maxOf(bytes, minBuffer, 4096),
             AudioTrack.MODE_STATIC
         )
         require(track.state == AudioTrack.STATE_INITIALIZED) { "AudioTrack Piper non initialisé." }
