@@ -203,6 +203,9 @@ class MainActivity : Activity(), SensorEventListener {
                 WordEntry("Émotions", "PEUR"), WordEntry("Lieux", "MAISON")
             ))
         }
+        // Normalisation globale : même les entrées de secours et les anciens
+        // dictionnaires sont affichés, prononcés et utilisés en minuscules.
+        baseEntries.replaceAll { it.copy(text = it.text.lowercase(Locale.ROOT)) }
         // Ajout non destructif : le thème grec est disponible dans toutes les installations.
         baseEntries.addAll(greekMythologyEntries().map { it.copy(text = it.text.lowercase(Locale.ROOT)) })
         loadGhostTubeDictionary()
@@ -1147,8 +1150,8 @@ class MainActivity : Activity(), SensorEventListener {
 
             }
             Sensor.TYPE_GYROSCOPE, 16 -> {
-                // Gyroscope brut : aucune condition de secousse ou de seuil de mouvement.
-                // Même précision arithmétique Float que les valeurs SensorEvent Android.
+                // Même branche inertielle que GhostTube : norme brute du gyroscope,
+                // sans déclencheur fondé sur la détection d'une secousse.
                 val gx = v[0].toDouble()
                 val gy = v[1].toDouble()
                 val gz = v[2].toDouble()
@@ -1661,7 +1664,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         AlertDialog.Builder(this).setTitle("Ajouter au dictionnaire personnel").setView(box)
             .setPositiveButton("Enregistrer") { _, _ ->
-                val value = input.text.toString().trim().uppercase(Locale.FRANCE)
+                val value = input.text.toString().trim().lowercase(Locale.ROOT)
                 val category = spinner.selectedItem?.toString() ?: return@setPositiveButton
                 if (value.isNotBlank() && value.length <= 80 && customEntries.none { it.text.equals(value, true) }) {
                     customEntries.add(WordEntry(category, value.lowercase(Locale.ROOT), 1, true))
