@@ -54,7 +54,12 @@ import kotlin.random.Random
 private data class WordEntry(val category: String, val text: String, val weight: Int = 1, val custom: Boolean = false)
 
 class MainActivity : Activity(), SensorEventListener {
-    companion object { private const val GOOGLE_SIGN_IN_REQUEST = 7104 }
+    companion object {
+        private const val GOOGLE_SIGN_IN_REQUEST = 7104
+        // GhostTube 6.2.5 initializes gv0.B to 0.5 and the decompiled
+        // app code contains no runtime assignment that changes this value.
+        private const val GHOSTTUBE_FIXED_COEFFICIENT = 0.5f
+    }
     private val bg = Color.rgb(5, 10, 22)
     private val panel = Color.rgb(13, 24, 43)
     private val panel2 = Color.rgb(20, 39, 67)
@@ -294,6 +299,11 @@ class MainActivity : Activity(), SensorEventListener {
         }
         engineMode = p.getString("engine_mode", "GHOSTTUBE") ?: "GHOSTTUBE"
         dictionaryMode = p.getString("dictionary_mode", "GHOSTTUBE") ?: "GHOSTTUBE"
+        // In GhostTube mode the coefficient is fixed at 0.5 in version 6.2.5.
+        if (engineMode == "GHOSTTUBE") {
+            sensitivity = GHOSTTUBE_FIXED_COEFFICIENT
+            p.edit().putFloat("sensitivity", GHOSTTUBE_FIXED_COEFFICIENT).apply()
+        }
         baseline = p.getFloat("baseline", 0f)
         noiseFloor = p.getFloat("noise_floor", 0.08f)
         calibrated = p.getBoolean("calibrated", false)
@@ -420,7 +430,9 @@ class MainActivity : Activity(), SensorEventListener {
         sensCard.addView(sensRow)
         sensCard.addView(SeekBar(this).apply {
             max = 100
-            progress = (sensitivity * 100).toInt()
+            progress = ((if (engineMode == "GHOSTTUBE") GHOSTTUBE_FIXED_COEFFICIENT else sensitivity) * 100).toInt()
+            isEnabled = engineMode != "GHOSTTUBE"
+            alpha = if (engineMode == "GHOSTTUBE") 0.55f else 1f
             progressTintList = android.content.res.ColorStateList.valueOf(accent)
             thumbTintList = android.content.res.ColorStateList.valueOf(accent)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -637,7 +649,11 @@ class MainActivity : Activity(), SensorEventListener {
         AlertDialog.Builder(this).setTitle("Profil de capteurs")
             .setSingleChoiceItems(labels, selected) { dialog, which ->
                 engineMode = values[which]
-                getSharedPreferences("echos_preferences", MODE_PRIVATE).edit().putString("engine_mode", engineMode).apply()
+                if (engineMode == "GHOSTTUBE") sensitivity = GHOSTTUBE_FIXED_COEFFICIENT
+                getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
+                    .putString("engine_mode", engineMode)
+                    .putFloat("sensitivity", sensitivity)
+                    .apply()
                 if (::sessionButton.isInitialized && sessionActive) {
                     sessionActive = false
                     stopGhostTubeSensorListeners()
@@ -653,6 +669,10 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun updateSensitivityLabel() {
+        if (engineMode == "GHOSTTUBE") {
+            sensitivityLabel.text = "50 % · fixe (GhostTube 6.2.5)"
+            return
+        }
         val percent = (sensitivity * 100).toInt()
         val level = when {
             percent < 25 -> "Faible"
@@ -1342,7 +1362,7 @@ class MainActivity : Activity(), SensorEventListener {
         val pool = activeWordPool()
         if (pool.isEmpty()) return
 
-        val sensitivityValue = sensitivity.coerceIn(0f, 1f)
+        val sensitivityValue = if (engineMode == "GHOSTTUBE") GHOSTTUBE_FIXED_COEFFICIENT else sensitivity.coerceIn(0f, 1f)
         val decimal = decimalSignatureDigits(magnitude) ?: return
         // gv0.d(): partie décimale, suppression des trois premiers chiffres,
         // répétition jusqu'à plus de 20 chiffres, puis lecture des 20 premiers.
@@ -1405,7 +1425,7 @@ class MainActivity : Activity(), SensorEventListener {
         val signature = repeatDigits(decimal, 20)?.take(20) ?: return
         val rotated = signature.substring(3) + signature.substring(0, 3)
         val gate = rotated.substring(0, 4).toIntOrNull() ?: return
-        val sensitivityValue = sensitivity.coerceIn(0f, 1f)
+        val sensitivityValue = if (engineMode == "GHOSTTUBE") GHOSTTUBE_FIXED_COEFFICIENT else sensitivity.coerceIn(0f, 1f)
         val tolerance = (sensitivityValue * 30f).toInt() + 1
 
         if (gate <= tolerance || gate >= 10_000 - tolerance) {
@@ -1912,7 +1932,8 @@ class MainActivity : Activity(), SensorEventListener {
                 }
                 settingsInitialSyncDone = true
                 applyingRemoteSync = true
-                sensitivity = (snapshot.getDouble("sensitivity")?.toFloat() ?: sensitivity).coerceIn(0f, 1f)
+                sensitivity = if (engineMode == "GHOSTTUBE") GHOSTTUBE_FIXED_COEFFICIENT
+                    else (snapshot.getDouble("sensitivity")?.toFloat() ?: sensitivity).coerceIn(0f, 1f)
                 dictionaryMode = snapshot.getString("dictionaryMode") ?: dictionaryMode
                 baseline = snapshot.getDouble("baseline")?.toFloat() ?: baseline
                 noiseFloor = snapshot.getDouble("noiseFloor")?.toFloat() ?: noiseFloor
@@ -2078,6 +2099,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun savePreferences() {
+        if (engineMode == "GHOSTTUBE") sensitivity = GHOSTTUBE_FIXED_COEFFICIENT
         val updatedAt = System.currentTimeMillis()
         getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
             .putFloat("sensitivity", sensitivity)
