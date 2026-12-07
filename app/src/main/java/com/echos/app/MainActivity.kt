@@ -134,7 +134,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var currentMode = "MAGNÉTIQUE"
     // Profils de capteurs inspirés des applications publiques ; leurs algorithmes internes ne sont pas publiés.
     private var engineMode = "GHOSTTUBE"
-    // Le pool GhostTube reste isolé pour ne pas décaler ses index avec les mots ECHOS.
+    // Le pool GhostTube reste isolé pour conserver sa taille et son ordre d'index.
     private var dictionaryMode = "GHOSTTUBE"
 
     private lateinit var statusView: TextView
@@ -519,7 +519,7 @@ class MainActivity : Activity(), SensorEventListener {
         val dictionaryCard = card()
         dictionaryCard.addView(text("DICTIONNAIRE COMPLET", 10, accent, true))
         dictionaryCard.addView(text("${baseEntries.size + customEntries.size} mots et expressions · dont ${ghostTubeEntries.size} entrées GhostTube FR", 15, white, true))
-        dictionaryCard.addView(text(if (dictionaryMode == "GHOSTTUBE") "Sélection actuelle : pool GhostTube séparé. Tes mots ECHOS sont conservés dans le dictionnaire complet." else "Sélection actuelle : pool complet GhostTube + ECHOS. Les index ne correspondent plus à GhostTube.", 11, muted))
+        dictionaryCard.addView(text(if (dictionaryMode == "GHOSTTUBE") "Pool GhostTube FR gratuit · 750 entrées pondérées. Le mélange aléatoire est indépendant de l'autre application, donc le même mot simultané n'est pas garanti." else "Sélection actuelle : pool complet GhostTube + ECHOS. Les index ne correspondent plus à GhostTube.", 11, muted))
         dictionaryCard.addView(button(if (dictionaryMode == "GHOSTTUBE") "MODE ACTUEL : GHOSTTUBE · CHANGER" else "MODE ACTUEL : COMPLET ECHOS + GHOSTTUBE · CHANGER") { chooseDictionaryMode() }, match())
         dictionaryCard.addView(button("OUVRIR TOUT LE DICTIONNAIRE") { showDictionary() }, match())
         dictionaryCard.addView(button("GÉRER LES CATÉGORIES ACTIVES") { chooseCategories() }, match())
@@ -602,7 +602,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun chooseDictionaryMode() {
         val labels = arrayOf(
-            "GhostTube 6.2.5 · dictionnaire français séparé (empreintes compatibles)",
+            "GhostTube 6.2.5 · pool français gratuit (tirage aléatoire indépendant)",
             "Complet · GhostTube + tous les mots ECHOS (index différents)"
         )
         val values = arrayOf("GHOSTTUBE", "ECHOS_PLUS")
@@ -618,7 +618,7 @@ class MainActivity : Activity(), SensorEventListener {
                     addHistory("Dictionnaire changé · $dictionaryMode")
                 }
                 dialog.dismiss()
-                toast(if (dictionaryMode == "GHOSTTUBE") "Pool GhostTube sélectionné" else "Dictionnaire complet sélectionné · index différents")
+                toast(if (dictionaryMode == "GHOSTTUBE") "Pool GhostTube FR sélectionné · tirage indépendant" else "Dictionnaire complet sélectionné · index différents")
                 recreate()
             }.setNegativeButton("Annuler", null).show()
     }
