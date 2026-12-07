@@ -105,7 +105,9 @@ class MainActivity : Activity(), SensorEventListener {
     private var speechEngine: TextToSpeech? = null
     private var speechReady = false
     private var neuralVoiceEngine: NeuralVoiceEngine? = null
+    private var piperVoiceEngine: PiperFrenchVoiceEngine? = null
     private var neuralSpeechThread: Thread? = null
+    private var downloadThread: Thread? = null
     private val dynamicVoicesEnabled = true
     private var dynamicVoices: List<Voice> = emptyList()
     private var defaultFrenchVoice: Voice? = null
@@ -562,7 +564,9 @@ class MainActivity : Activity(), SensorEventListener {
         voiceCard.addView(text("VOIX FRANÇAISES", 10, accent, true))
         voiceInfoView = text("Recherche des voix françaises installées…", 11, muted)
         voiceCard.addView(voiceInfoView)
-        voiceCard.addView(button("VOIX NEURONALES HORS LIGNE · GÉRER / INSTALLER") { manageNeuralVoicePacks() }, match())
+        voiceCard.addView(button("VOIX FRANÇAISE PHONÉTIQUE · INSTALLER / GÉRER") { managePiperVoicePack() }, match())
+        voiceCard.addView(text("Piper utilise une phonémisation française avant la synthèse, pour mieux traiter les accents, les syllabes et les mots isolés. Téléchargement unique, puis fonctionnement hors ligne.", 10, muted))
+        voiceCard.addView(button("AUTRES VOIX IA · SUPER­TONIC 3") { manageNeuralVoicePacks() }, match())
         voiceCard.addView(button("VOIX ANDROID (SECOURS)") { showFrenchVoicePicker() }, match())
         voiceCard.addView(text("DYNAMIC VOICE · TOUJOURS ACTIVE", 12, white, true))
         voiceCard.addView(text("Toutes les voix installées participent au même moteur dynamique : timbres graves, aigus, aériens, ralentis et chuchotés. ECHOS choisit une variation à partir de la signature numérique de chaque mot. Il n’existe plus de mode vocal séparé à activer.", 10, muted))
@@ -758,30 +762,17 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun prepareFrenchSpeech(rawText: String): String {
+        // Keep the original French orthography. The phonemizer needs accents,
+        // capitalization and apostrophes to infer pronunciation correctly.
         var text = rawText.trim()
             .replace("&", " et ")
             .replace("/", " ")
             .replace(Regex("[_•…]+"), " ")
-            // Les tirets de questions françaises ne doivent plus créer une pause longue.
-            .replace(Regex("[–—-]+"), " ")
             .replace(Regex("\\s+"), " ")
-            .lowercase(Locale.FRANCE)
             .trim()
 
-        // Dictionnaire de prononciation : le texte affiché dans ECHOS reste
-        // inchangé, mais la forme envoyée au TTS peut être phonétiquement guidée.
-        // Les remplacements portent sur des mots entiers pour éviter de modifier
-        // accidentellement une partie d'un autre mot.
-        val pronunciationOverrides = mapOf(
-            "ethan" to "é-tanne"
-        )
-        pronunciationOverrides.forEach { (written, spoken) ->
-            text = text.replace(
-                Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(written) + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE),
-                spoken
-            )
-        }
-
+        // Do not guess pronunciations with a tiny list of hand-written aliases.
+        // Piper's French eSpeak NG front-end performs grapheme-to-phoneme conversion.
         val questionCue = Regex("^(est ce|es tu|êtes vous|qui|quoi|que|où|quand|comment|pourquoi|combien|avez vous|as tu|peux tu|veux tu|sais tu|y a t il)\\b", RegexOption.IGNORE_CASE)
         if (questionCue.containsMatchIn(text) && !text.endsWith("?")) text = text.trimEnd('.', '!', '…') + " ?"
         text = text.replace(Regex("\\s+([?!.,])"), "$1")
@@ -799,15 +790,86 @@ class MainActivity : Activity(), SensorEventListener {
     private fun refreshNeuralVoiceStatus() {
         if (!::voiceInfoView.isInitialized) return
         val installed = installedNeuralVoices()
-        voiceInfoView.text = if (installed.isEmpty()) {
-            "Aucun pack neural installé. Installe une voix indépendante pour utiliser la synthèse hors Android. Les voix Android restent disponibles en secours."
-        } else {
-            "Moteur IA Supertonic 3 hors ligne disponible · ${installed.size} voix française(s) : ${installed.joinToString { it.label }}."
+        val piperReady = PiperFrenchVoicePack.isInstalled(this)
+        voiceInfoView.text = when {
+            piperReady -> "Moteur français phonétique Piper installé · lecture hors ligne active lorsque cette voix est sélectionnée."
+            installed.isNotEmpty() -> "Supertonic 3 disponible · ${installed.size} profils IA. Pour corriger la prononciation française, installe aussi le moteur Piper phonétique."
+            else -> "Aucun pack IA installé. Installe le moteur Piper français phonétique ou une voix Supertonic. Les voix Android restent disponibles en secours."
         }
     }
 
     private fun installedNeuralVoices(): List<FrenchNeuralVoice> =
         FrenchNeuralVoices.catalog.filter { FrenchNeuralVoices.isInstalled(this, it) }
+
+    private fun managePiperVoicePack() {
+        val installed = PiperFrenchVoicePack.isInstalled(this)
+        if (installed) {
+            AlertDialog.Builder(this)
+                .setTitle("Voix française phonétique · Piper")
+                .setMessage("Le moteur Piper français est installé. Il utilise eSpeak NG pour convertir les mots en phonèmes avant la synthèse. Il fonctionne hors ligne.")
+                .setPositiveButton("Utiliser cette voix") { _, _ ->
+                    getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
+                        .putString("neural_voice_selected", PiperFrenchVoicePack.ID)
+                        .putLong("preferences_updated_at", System.currentTimeMillis()).apply()
+                    syncPreferencesToCloud()
+                    toast("Moteur français phonétique activé.")
+                    refreshNeuralVoiceStatus()
+                }
+                .setNegativeButton("Fermer", null)
+                .show()
+            return
+        }
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+        }
+        val status = text("Connexion au serveur du modèle français…", 13, white)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+            addView(status)
+            addView(progress, LinearLayout.LayoutParams(-1, dp(12)))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Installer la voix phonétique Piper")
+            .setMessage("Téléchargement unique d'environ 65 Mo. Le modèle sera ensuite utilisable hors ligne.")
+            .setView(box)
+            .setNegativeButton("Annuler", null)
+            .create()
+        dialog.setOnCancelListener { downloadThread?.interrupt() }
+        dialog.show()
+        downloadThread = Thread {
+            try {
+                PiperFrenchVoicePack.downloadAndInstall(this) { value ->
+                    runOnUiThread {
+                        if (dialog.isShowing) {
+                            progress.progress = value
+                            status.text = when {
+                                value >= 90 -> "Vérification du modèle et du dictionnaire phonétique…"
+                                value >= 50 -> "Installation des données de prononciation : $value %"
+                                else -> "Téléchargement du moteur : $value %"
+                            }
+                        }
+                    }
+                }
+                runOnUiThread {
+                    if (dialog.isShowing) dialog.dismiss()
+                    getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
+                        .putString("neural_voice_selected", PiperFrenchVoicePack.ID)
+                        .putLong("preferences_updated_at", System.currentTimeMillis()).apply()
+                    syncPreferencesToCloud()
+                    toast("Voix française phonétique installée et activée.")
+                    refreshNeuralVoiceStatus()
+                }
+            } catch (e: Exception) {
+                Log.e("ECHOS_PIPER", "Installation du moteur français échouée", e)
+                runOnUiThread {
+                    if (dialog.isShowing) dialog.dismiss()
+                    toast("Installation Piper échouée : ${e.localizedMessage ?: e.javaClass.simpleName}")
+                }
+            }
+        }.also { it.start() }
+    }
 
     private fun manageNeuralVoicePacks() {
         val voices = FrenchNeuralVoices.catalog
@@ -944,6 +1006,13 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun speakWithSensorVoice(rawText: String, fingerprint: String) {
+        val prefs = getSharedPreferences("echos_preferences", MODE_PRIVATE)
+        if (prefs.getString("neural_voice_selected", null) == PiperFrenchVoicePack.ID &&
+            PiperFrenchVoicePack.isInstalled(this)
+        ) {
+            speakWithPiperVoice(rawText, fingerprint)
+            return
+        }
         val installedNeural = installedNeuralVoices()
         if (installedNeural.isNotEmpty()) {
             val prefs = getSharedPreferences("echos_preferences", MODE_PRIVATE)
@@ -983,6 +1052,42 @@ class MainActivity : Activity(), SensorEventListener {
         val spokenText = prepareFrenchSpeech(rawText)
         if (spokenText.isBlank()) return
         speakWithSensorVoiceAndroid(rawText, fingerprint)
+    }
+
+    private fun speakWithPiperVoice(rawText: String, fingerprint: String) {
+        val textToSpeak = prepareFrenchSpeech(rawText)
+        if (textToSpeak.isBlank()) return
+        val styleSeed = fingerprintHexValue(fingerprint, 8, 8) % 5
+        val pitchSeed = fingerprintHexValue(fingerprint, 6, 8)
+        val rateSeed = fingerprintHexValue(fingerprint, 7, 8)
+        val (speed, pitch) = when (styleSeed) {
+            0 -> 0.88f + rateSeed / 15f * 0.08f to (0.90f + pitchSeed / 15f * 0.08f) // whisper
+            1 -> 0.92f + rateSeed / 15f * 0.08f to (0.84f + pitchSeed / 15f * 0.08f) // low
+            2 -> 0.96f + rateSeed / 15f * 0.10f to (1.08f + pitchSeed / 15f * 0.08f) // airy
+            3 -> 0.84f + rateSeed / 15f * 0.08f to (0.94f + pitchSeed / 15f * 0.12f) // slow
+            else -> 0.96f + rateSeed / 15f * 0.10f to (0.96f + pitchSeed / 15f * 0.08f)
+        }
+        val whisper = styleSeed == 0
+        val piper = piperVoiceEngine ?: PiperFrenchVoiceEngine(this).also { piperVoiceEngine = it }
+        piper.stop()
+        neuralVoiceEngine?.stop()
+        speechEngine?.stop()
+        neuralSpeechThread?.interrupt()
+        neuralSpeechThread = Thread {
+            try {
+                val transform: ((FloatArray) -> FloatArray)? = if (whisper) {
+                    val processor = neuralVoiceEngine ?: NeuralVoiceEngine(this).also { neuralVoiceEngine = it }
+                    { samples -> processor.spectralWhisper(samples) }
+                } else null
+                piper.speak(textToSpeak, speed, pitch, whisper, transform)
+            } catch (e: Exception) {
+                Log.e("ECHOS_PIPER", "Synthèse Piper impossible", e)
+                runOnUiThread {
+                    toast("Piper a rencontré une erreur · retour au moteur vocal de secours.")
+                    speakWithSensorVoiceAndroid(rawText, fingerprint)
+                }
+            }
+        }.also { it.start() }
     }
 
     private fun speakWithSensorVoiceAndroid(rawText: String, fingerprint: String) {
@@ -2212,9 +2317,13 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onDestroy() {
         neuralSpeechThread?.interrupt()
+        downloadThread?.interrupt()
         neuralVoiceEngine?.stop()
         neuralVoiceEngine?.release()
         neuralVoiceEngine = null
+        piperVoiceEngine?.stop()
+        piperVoiceEngine?.release()
+        piperVoiceEngine = null
         speechEngine?.stop()
         speechEngine?.shutdown()
         speechEngine = null
