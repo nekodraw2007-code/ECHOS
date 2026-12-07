@@ -1460,7 +1460,7 @@ class MainActivity : Activity(), SensorEventListener {
         // GhostTube développe chaque entrée selon son multiplicateur de dictionnaire
         // avant de mélanger les index. Conserver les répétitions est indispensable :
         // elles modifient la taille du pool et la correspondance empreinte -> index.
-        val source = if (dictionaryMode == "GHOSTTUBE") ghostTubeEntries else baseEntries
+        val source = if (dictionaryMode == "GHOSTTUBE") ghostTubeEntries else baseEntries + customEntries
         return source.filter { it.text.isNotBlank() }.flatMap { entry ->
             List(entry.weight.coerceAtLeast(1)) { entry }
         }
