@@ -211,9 +211,13 @@ internal class PiperFrenchVoiceEngine(private val context: Context) {
         activeTrack = track
         try {
             track.playbackRate = (audio.sampleRate * pitch.coerceIn(0.84f, 1.16f)).toInt()
-            val written = track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
-            if (written < 0) error("Écriture audio impossible : $written")
-            if (!stopRequested.get()) track.play()
+            var offset = 0
+            while (offset < pcm.size && !stopRequested.get()) {
+                val written = track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                if (written < 0) error("Écriture audio impossible : $written")
+                if (written == 0) Thread.sleep(5L) else offset += written
+            }
+            if (!stopRequested.get() && offset == pcm.size) track.play()
             val deadline = android.os.SystemClock.elapsedRealtime() + maxOf(5000L, pcm.size * 1000L / audio.sampleRate + 4000L)
             while (!stopRequested.get() &&
                 (track.playbackHeadPosition.toLong() and 0xffffffffL) < pcm.size.toLong() &&
