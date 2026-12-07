@@ -834,7 +834,7 @@ class MainActivity : Activity(), SensorEventListener {
             .setTitle("Installer la voix phonétique Piper")
             .setMessage("Téléchargement unique d'environ 65 Mo. Le modèle sera ensuite utilisable hors ligne.")
             .setView(box)
-            .setNegativeButton("Annuler", null)
+            .setNegativeButton("Annuler") { _, _ -> downloadThread?.interrupt() }
             .create()
         dialog.setOnCancelListener { downloadThread?.interrupt() }
         dialog.show()
