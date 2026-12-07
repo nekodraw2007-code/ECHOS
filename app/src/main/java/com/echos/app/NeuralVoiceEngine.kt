@@ -398,7 +398,7 @@ internal class NeuralVoiceEngine(private val context: Context) {
      * Magnitudes (and therefore vowel/formant colour) are retained, while
      * periodic vocal-fold harmonics become aperiodic turbulent airflow.
      */
-    private fun spectralWhisper(input: FloatArray): FloatArray {
+    internal fun spectralWhisper(input: FloatArray): FloatArray {
         if (input.size < 256) return input
         val n = 1024
         val hop = 256
