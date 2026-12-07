@@ -566,7 +566,7 @@ class MainActivity : Activity(), SensorEventListener {
         voiceCard.addView(voiceInfoView)
         voiceCard.addView(button("VOIX FRANÇAISE PHONÉTIQUE · INSTALLER / GÉRER") { managePiperVoicePack() }, match())
         voiceCard.addView(text("Piper utilise une phonémisation française avant la synthèse, pour mieux traiter les accents, les syllabes et les mots isolés. Téléchargement unique, puis fonctionnement hors ligne.", 10, muted))
-        voiceCard.addView(button("AUTRES VOIX IA · SUPER­TONIC 3") { manageNeuralVoicePacks() }, match())
+        voiceCard.addView(button("AUTRES VOIX IA · SUPERTONIC 3") { manageNeuralVoicePacks() }, match())
         voiceCard.addView(button("VOIX ANDROID (SECOURS)") { showFrenchVoicePicker() }, match())
         voiceCard.addView(text("DYNAMIC VOICE · TOUJOURS ACTIVE", 12, white, true))
         voiceCard.addView(text("Toutes les voix installées participent au même moteur dynamique : timbres graves, aigus, aériens, ralentis et chuchotés. ECHOS choisit une variation à partir de la signature numérique de chaque mot. Il n’existe plus de mode vocal séparé à activer.", 10, muted))
