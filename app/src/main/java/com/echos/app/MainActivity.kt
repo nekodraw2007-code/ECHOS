@@ -119,6 +119,10 @@ class MainActivity : Activity(), SensorEventListener {
     private val customCategories = mutableSetOf<String>()
     private val activeCategories = mutableSetOf<String>()
     private val history = mutableListOf<String>()
+    // Avoid re-uploading every historical document after each new word/snapshot.
+    private val historyCloudSyncedIds = mutableSetOf<String>()
+    private val historyCloudPendingIds = mutableSetOf<String>()
+    private var lastSensorUiUpdateAt = 0L
     private val calibrationValues = mutableListOf<Float>()
     private val magneticCalibrationSamples = mutableListOf<DoubleArray>()
     private var calibratedMagneticNorth: DoubleArray? = null
@@ -1154,7 +1158,11 @@ class MainActivity : Activity(), SensorEventListener {
                 else if (sessionActive) processMagneticSignature(x.toDouble(), y.toDouble(), z.toDouble(), preciseMagnitude)
                 // Les callbacks capteurs tournent sur des HandlerThreads :
                 // toute mise à jour des vues doit être exécutée sur le thread UI.
-                if (::fieldView.isInitialized) {
+                // Cap sensor-driven UI refreshes at 4 Hz. Posting one UI task for
+                // every hardware sample (often 50–100 Hz) starved touch handling.
+                val uiNow = android.os.SystemClock.elapsedRealtime()
+                if (::fieldView.isInitialized && uiNow - lastSensorUiUpdateAt >= 250L) {
+                    lastSensorUiUpdateAt = uiNow
                     val magnitudeText = "%.1f µT".format(Locale.FRANCE, magneticMagnitude)
                     val deltaText = "Variation depuis calibration : %.2f µT".format(Locale.FRANCE, magneticDelta)
                     runOnUiThread {
@@ -1987,6 +1995,7 @@ class MainActivity : Activity(), SensorEventListener {
                     return@addSnapshotListener
                 }
                 if (snapshot == null) return@addSnapshotListener
+                snapshot.documents.forEach { historyCloudSyncedIds.add(it.id) }
                 val remote = snapshot.documents.mapNotNull { it.getString("line") }
                 if (remote.isNotEmpty()) {
                     applyingRemoteSync = true
@@ -1998,6 +2007,7 @@ class MainActivity : Activity(), SensorEventListener {
                     refreshHistory()
                     applyingRemoteSync = false
                 }
+                // Upload only local entries that are not already present remotely.
                 syncHistoryToCloud()
             }
     }
@@ -2058,10 +2068,15 @@ class MainActivity : Activity(), SensorEventListener {
         val collection = db.collection("users").document(user.uid).collection("echos_history")
         history.forEach { line ->
             val id = stableDocumentId(line)
+            if (id in historyCloudSyncedIds || !historyCloudPendingIds.add(id)) return@forEach
             collection.document(id).set(
                 mapOf("line" to line, "createdAt" to historySortKey(line)),
                 SetOptions.merge()
-            ).addOnFailureListener {
+            ).addOnSuccessListener {
+                historyCloudPendingIds.remove(id)
+                historyCloudSyncedIds.add(id)
+            }.addOnFailureListener {
+                historyCloudPendingIds.remove(id)
                 Log.e("ECHOS_SYNC", "Envoi historique", it)
                 setSyncStatus("Échec sauvegarde historique : ${it.localizedMessage ?: "vérifie les règles Firestore"}")
             }
@@ -2150,7 +2165,9 @@ class MainActivity : Activity(), SensorEventListener {
                 emptyCard.addView(text("Aucun mot détecté.", 15, muted))
                 historyContainer.addView(emptyCard)
             } else {
-                val grouped = history.groupBy { it.substringBefore(",") }
+                // Keep the full history on disk/cloud, but render only the latest
+                // 100 rows so opening or refreshing this screen stays responsive.
+                val grouped = history.take(100).groupBy { it.substringBefore(",") }
                 grouped.forEach { (date, entries) ->
                     val dateHeader = text("▰  $date", 12, accent, true).apply {
                         setPadding(dp(3), dp(12), 0, dp(7))
