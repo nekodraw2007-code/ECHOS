@@ -565,7 +565,7 @@ class MainActivity : Activity(), SensorEventListener {
         voiceInfoView = text("Recherche des voix françaises installées…", 11, muted)
         voiceCard.addView(voiceInfoView)
         voiceCard.addView(button("VOIX FRANÇAISE PHONÉTIQUE · INSTALLER / GÉRER") { managePiperVoicePack() }, match())
-        voiceCard.addView(text("Piper utilise une phonémisation française avant la synthèse, pour mieux traiter les accents, les syllabes et les mots isolés. Téléchargement unique, puis fonctionnement hors ligne.", 10, muted))
+        voiceCard.addView(text("Piper phonémise le français avant la synthèse pour mieux traiter accents, syllabes et mots isolés. Une voix de base, avec variations Dynamic Voice (hauteur, rythme et chuchotement). Téléchargement unique, puis fonctionnement hors ligne.", 10, muted))
         voiceCard.addView(button("AUTRES VOIX IA · SUPERTONIC 3") { manageNeuralVoicePacks() }, match())
         voiceCard.addView(button("VOIX ANDROID (SECOURS)") { showFrenchVoicePicker() }, match())
         voiceCard.addView(text("DYNAMIC VOICE · TOUJOURS ACTIVE", 12, white, true))
@@ -806,7 +806,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (installed) {
             AlertDialog.Builder(this)
                 .setTitle("Voix française phonétique · Piper")
-                .setMessage("Le moteur Piper français est installé. Il utilise eSpeak NG pour convertir les mots en phonèmes avant la synthèse. Il fonctionne hors ligne.")
+                .setMessage("Le moteur Piper français est installé. eSpeak NG convertit le texte en phonèmes avant la synthèse. Il fonctionne hors ligne. Voix Siwis : SIWIS French Speech Synthesis Database, University of Edinburgh (2017), CC BY 4.0.")
                 .setPositiveButton("Utiliser cette voix") { _, _ ->
                     getSharedPreferences("echos_preferences", MODE_PRIVATE).edit()
                         .putString("neural_voice_selected", PiperFrenchVoicePack.ID)
